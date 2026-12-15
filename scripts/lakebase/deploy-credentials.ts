@@ -15,7 +15,7 @@
 
 import { runDatabricks } from "./databricks-cli.js";
 import { KIT_TIMEOUTS } from "./kit-config.js";
-import { DeployTarget } from "./deploy-targets.js";
+import type { DeployTarget } from "./deploy-targets.js";
 import { getAppEndpoint } from "./deploy-app-endpoint.js";
 
 export type LakebasePermissionLevel =

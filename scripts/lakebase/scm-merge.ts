@@ -751,7 +751,7 @@ function workflowRunUrl(ownerRepo: string, run: WorkflowRunSummary): string {
 
 /** Pull "123" out of "https://github.com/owner/repo/pull/123" (and similar). */
 export function extractPullNumber(prUrl: string): number | undefined {
-  const m = prUrl.match(/\/pull\/(\d+)(?:[\/?#].*)?$/);
+  const m = prUrl.match(/\/pull\/(\d+)(?:[/?#].*)?$/);
   if (!m) return undefined;
   const n = Number.parseInt(m[1], 10);
   return Number.isFinite(n) ? n : undefined;

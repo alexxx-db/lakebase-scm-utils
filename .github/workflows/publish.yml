@@ -1,0 +1,50 @@
+name: Publish to npm
+
+# CD: on a `v*` tag push, verify the tag matches package.json, build, and publish
+# the package to the public npm registry. The registry tarball is the release
+# artifact (it ships the built dist/; dist/ is not committed to git). Requires an
+# NPM_TOKEN repo secret with publish rights to the @databricks-solutions scope.
+# (release.yml is the lightweight tag-verify; this workflow is the publish.)
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          registry-url: "https://registry.npmjs.org"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --ignore-scripts
+
+      - name: Verify tag matches package.json version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$PKG" ]; then
+            echo "Tag ${GITHUB_REF_NAME} (${TAG}) does not match package.json version ${PKG}" >&2
+            exit 1
+          fi
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Publish
+        run: npm publish --access public --ignore-scripts
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

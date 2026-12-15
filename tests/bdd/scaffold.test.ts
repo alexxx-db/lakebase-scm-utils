@@ -323,7 +323,7 @@ describe("deployWorkflows: {{LAKEBASE_SCM_UTILS_VERSION}} substitution", () => {
     // narrow regex - other steps have their own env blocks we don't
     // want to false-match against.
     const migrateBlock = prYml.match(
-      /- name: Run migrations \(CI branch\)[\s\S]*?(?=\n\s*- name:|\Z)/,
+      /- name: Run migrations \(CI branch\)[\s\S]*?(?=\n\s*- name:|Z)/,
     );
     expect(migrateBlock, "Run migrations (CI branch) step not found").toBeTruthy();
     const block = migrateBlock![0];

@@ -23,7 +23,7 @@
 import { spawn } from "node:child_process";
 import { runDatabricks } from "./databricks-cli.js";
 import { KIT_TIMEOUTS } from "./kit-config.js";
-import { uploadDirectory, UploadDirectoryResult } from "./deploy-workspace-upload.js";
+import { uploadDirectory, type UploadDirectoryResult } from "./deploy-workspace-upload.js";
 
 export interface EnsureAppEndpointArgs {
   /** Local directory with package.json + app.yaml + source files. */

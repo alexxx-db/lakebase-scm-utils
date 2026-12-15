@@ -13,7 +13,7 @@
 // completes the state reset.
 
 import { deletePairedBranch } from "./paired-branch.js";
-import { type ScmWorkflowState } from "./scm-workflow-state.js";
+import type { ScmWorkflowState } from "./scm-workflow-state.js";
 import {
   ScmReleaseError,
   prepareClaimRelease,

@@ -14,7 +14,7 @@
 // The preamble (precondition + dirty-guard + HEAD switch) and the scaffold-complete reset are the
 // shared release core in scm-release-claim.ts, so park and abandon cannot drift.
 
-import { type ScmWorkflowState } from "./scm-workflow-state.js";
+import type { ScmWorkflowState } from "./scm-workflow-state.js";
 import {
   ScmReleaseError,
   prepareClaimRelease,

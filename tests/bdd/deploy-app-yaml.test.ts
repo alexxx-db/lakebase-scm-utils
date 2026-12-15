@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { generateAppYaml } from "../../scripts/lakebase/deploy-app-yaml";
-import { DeployTarget } from "../../scripts/lakebase/deploy-targets";
+import type { DeployTarget } from "../../scripts/lakebase/deploy-targets";
 
 const MINIMAL_TARGET: DeployTarget = {
   workspace_profile: "myprofile",

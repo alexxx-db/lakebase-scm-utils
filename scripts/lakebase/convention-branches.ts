@@ -26,7 +26,7 @@
  * projects can override via `parentBranch`.
  */
 
-import { BranchLookupOpts } from "./branch-utils.js";
+import type { BranchLookupOpts } from "./branch-utils.js";
 import { KIT_TIMEOUTS, formatLakebaseTtl } from "./kit-config.js";
 import {
   createPairedBranch,

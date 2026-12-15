@@ -29,7 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateAppYaml } from "../../scripts/lakebase/deploy-app-yaml";
 import { validateApp } from "../../scripts/lakebase/deploy-validate";
-import { DeployTarget } from "../../scripts/lakebase/deploy-targets";
+import type { DeployTarget } from "../../scripts/lakebase/deploy-targets";
 
 function hasCli(): boolean {
   try {

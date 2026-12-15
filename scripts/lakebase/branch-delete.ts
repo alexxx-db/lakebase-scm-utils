@@ -4,7 +4,7 @@
 
 import {
   LakebaseBranchError,
-  BranchLookupOpts,
+  type BranchLookupOpts,
   getBranchByName,
   resolveBranchPath,
 } from "./branch-utils.js";

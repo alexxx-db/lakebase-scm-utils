@@ -709,7 +709,7 @@ export async function createProject(
     const m =
       `INCOMPLETE TIERS: you requested ${tiers} tiers, but the initial push hasn't landed, so the ` +
       `tier branches can't fork off origin yet. After you finish the push (above), cut them with ` +
-      `\`./scripts/lk lakebase-cut-tier --name staging --fork-from main\`${tiers === 3 ? " and \`--name dev --fork-from staging\`" : ""}.`;
+      `\`./scripts/lk lakebase-cut-tier --name staging --fork-from main\`${tiers === 3 ? " and `--name dev --fork-from staging`" : ""}.`;
     warnings.push(m);
     report(`WARNING: ${m}`);
   } else if (tiers === 2 || tiers === 3) {

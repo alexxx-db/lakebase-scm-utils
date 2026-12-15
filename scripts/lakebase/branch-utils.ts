@@ -459,7 +459,7 @@ function parseBranch(raw: unknown): LakebaseBranchInfo | undefined {
   // skip the branch rather than fake it from the leaf, which would be
   // a BranchName mislabeled as a BranchUid.
   if (!r.uid) return undefined;
-  let uid;
+  let uid: ReturnType<typeof asBranchUid>;
   try {
     uid = asBranchUid(r.uid);
   } catch {

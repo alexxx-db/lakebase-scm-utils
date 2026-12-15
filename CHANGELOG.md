@@ -2,13 +2,38 @@
 
 All notable changes to `@databricks-solutions/lakebase-scm-utils` are documented here.
 
-## Unreleased
+## 0.3.20 - 2026-12-10
+
+- **`dist/` is no longer committed to git.** It is built at publish and shipped in the npm tarball (the release artifact). Consumers resolve a version-tag pin from the registry; dev points `LAKEBASE_SCM_UTILS_DIR` at a built checkout. No consumer-facing behavior change.
+- **Consort traffic is tagged in the Databricks SDK user-agent.** `buildInvocation` (the single door for every `databricks` CLI spawn) sets `DATABRICKS_SDK_UPSTREAM=consort` (and `_VERSION` from `LAKEBASE_KIT_REF` when present), which the SDK appends to the User-Agent header, so Consort usage is visible in `http_user_agent`. Additive; respects an explicit upstream already set in the environment.
+- **Labs-readiness tooling.** Biome lint (lint-only) + a lint CI step; a vitest coverage config with a Codecov upload basis; `.github/dependabot.yml`, a CodeQL workflow, and a gitleaks deep-history secret-scan workflow (`.gitleaks.toml` allowlists the synthetic redaction-test fixtures and the built-artifact history); a generated `THIRD-PARTY-NOTICES.md`; and OSS meta (CONTRIBUTING / SECURITY / CODE_OF_CONDUCT / issue + PR templates).
+- **Pure-helper regression tests** for the TTL-clamp and tier-classification branch utilities.
+
+## 0.3.19 - 2026-11-23
+
+- **deps: drop the unused `@databricks/appkit` dependency; `tar` ^7.5.23, `adm-zip` ^0.6.1.** No source, template, script, or test imports `@databricks/appkit`. It is only named in skill docs, as something a consumer app adds itself. It still pulled ~40 advisories (OpenTelemetry, express, grpc-js, protobufjs, ...) into every consumer's audit and ran its postinstall on each runtime-kit warm. `tar` and `adm-zip` move to their first patched releases (tar crash on PAX numeric path; adm-zip crafted-ZIP 4 GB allocation). Production `npm audit`: 47 → 0. `dist/` is byte-identical (tar and adm-zip are external in both builds).
+- **`lakebase-branch` masks DSN passwords in its JSON output.** `sync-env`, `checkout-paired` and `create-paired` printed `databaseUrl` with its live OAuth token; the password now prints as `***`. Pass `--show-secrets` for the old output. Library return values are unchanged.
+- **Paired-branch checkout allows 120 s by default (was 10 s)**, because the documented post-checkout hook syncs `.env` against Lakebase inside the checkout. A checkout that switched branches but timed out in a hook is now reported as such (the branch is checked out, `.env` re-synced) instead of "Failed to create/switch git branch". `LAKEBASE_KIT_TIMEOUT_GIT_CHECKOUT_MS` still overrides.
+- **Promote and CI honour the project's database.** `scm-merge --database` (else `$PGDATABASE`, then `PGDATABASE` in `.env`) for the local-migrate fallback; `ci-resolve-branch` now honours `$PGDATABASE` like the other CLIs; scaffolded `pr.yml` / `merge.yml` take the database from the optional `LAKEBASE_DATABASE` repo variable (default `databricks_postgres`, unchanged).
+
+## 0.3.18 - 2026-11-23
+
+- **`lakebase-schema-migrate apply-tier` honors `--database` and `--endpoint`.** Before, `apply-tier` parsed both flags but dropped them: it migrated *and verified* `$PGDATABASE` (else `databricks_postgres`) on the `primary` endpoint, and still reported `ok: true`. If you ran `apply-tier --database <db>` with `PGDATABASE` unset, check that `<db>` on that tier is at head. `applyAndVerifyTierMigration` accepts optional `database` / `endpointName`. Not yet changed: the scaffolded `merge.yml` migrate-target step and the `scm-merge` local-migrate fallback pass no database, so they still use the default DB.
+- **`lakebase-schema-migrate --help` / `-h` prints usage and exits 0.** A leading flag is no longer read as a subcommand (before, it printed `Unknown subcommand: --help` first).
+- **`/health` echoes a `serve_id`; `run-tests.sh` refuses a foreign backend on the proxied port.** Two concurrent projects can both default to the same backend port, so the client E2E could silently proxy into the other project's server. The scaffolded app's `/health` now returns `serve_id` (from `CONSORT_SERVE_ID`, else the project name), and the E2E guard aborts when the backend answering the port is not this project's.
+- **Scaffolded clients ship a theme-aware "Made with Consort" footer** (`MadeWithConsort.tsx` + lockup SVGs, wired into `App.tsx`).
+- **`findTemplatesDir` resolves the template root, honoring `LAKEBASE_SCM_UTILS_DIR`** for local-kit development (DRY: four duplicate resolvers now share one helper).
+- **README:** the subpath-import reference now points at `@databricks-solutions/lakebase-scm-utils/{lakebase,github,git,util}` (not the stale `@databricks-solutions/consort/...`).
+
+## 0.3.17
 
 - **.NET (ASP.NET Core) is a supported language, with EF Core or Flyway migrations.** A `*.sln` / `*.slnx` / `*.csproj` marks a project as `dotnet` (checked after Java and Python, before `package.json`). The migration tool is chosen from markers: Flyway when SQL migrations live in `db/migrations/`, EF Core when a project references `Microsoft.EntityFrameworkCore.Design`.
   - New `EfCoreAdapter` (`efcore`): apply, status, list, rollback (EF `Down()`; relative `-N`, `0`, id, version, or name), stamp (writes `__EFMigrationsHistory` rows), and new-migration (`dotnet ef migrations add`, generated from the model diff). It drives `dotnet ef --json --prefix-output` and passes the branch DSN in `DATABASE_URL`, never on the command line. `LAKEBASE_EFCORE_CONNECTION_ARG=1` opts into `--connection` for projects whose design-time factory cannot read the environment.
   - `FlywayAdapter` also handles .NET: `flywayMigrationsDir()` resolves `db/migrations/` for .NET and keeps the Maven layout for Java/Kotlin.
   - Scaffold: `deployLanguageProject({ language: "dotnet", migrationTool: "efcore" | "flyway" })` lays down `templates/project/dotnet/` plus a `dotnet-efcore/` or `dotnet-flyway/` overlay: ASP.NET Core on .NET 10 with OpenAPI at `/openapi.json` and Swagger UI at `/docs` (like the Node template), a shared `NpgsqlDataSource` with a runtime-minted Lakebase credential (databricks CLI, like the Python and Node templates), and xUnit tests. `createProject` and `scaffoldAll` accept `migrationTool`.
   - Scripts and CI: `pr.yml` / `merge.yml` set up .NET from `global.json`, restore packages and tools, run `dotnet test`, install Flyway for `db/migrations/*.sql`, and list .NET migrations in the schema-diff comment. `run-tests.sh`, `flyway-migrate.sh`, `run-dev.sh`, and `prepare-schema-diff.sh` gained .NET branches.
+
+> Versions 0.2.46–0.3.16 are catalogued in the [GitHub releases](https://github.com/databricks-solutions/lakebase-scm-utils/releases); this file was not maintained across that range.
 
 ## 0.2.45
 

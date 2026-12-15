@@ -161,6 +161,16 @@ export function buildInvocation(args: string[], opts: DatabricksCliOptions): {
   // workspace always resolves via the profile/host chain above, so scrub the
   // stray var from the child env (the documented workaround, centralized).
   delete env.DATABRICKS_WORKSPACE_ID;
+  // DBU attribution: identify this traffic as Consort in the SDK/CLI User-Agent.
+  // DATABRICKS_SDK_UPSTREAM[_VERSION] are appended to the User-Agent header by the
+  // Databricks SDK the CLI is built on, so Consort usage is visible in http_user_agent.
+  // Respect an explicit upstream already in the env; otherwise claim "consort",
+  // versioned by the running kit ref when the lk shim exposed one (LAKEBASE_KIT_REF).
+  if (!env.DATABRICKS_SDK_UPSTREAM) env.DATABRICKS_SDK_UPSTREAM = "consort";
+  if (!env.DATABRICKS_SDK_UPSTREAM_VERSION) {
+    const kitRef = (env.LAKEBASE_KIT_REF ?? "").replace(/^v/, "").trim();
+    if (kitRef) env.DATABRICKS_SDK_UPSTREAM_VERSION = kitRef;
+  }
   const profile = resolveProfile(opts);
   const argv =
     profile && !opts.noProfile && !args.includes("--profile")

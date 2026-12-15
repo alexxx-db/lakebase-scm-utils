@@ -1,12 +1,10 @@
 name: Release tag verify
 
-# Tag-driven build/typecheck/test for lakebase-scm-utils.
+# Tag-driven build/typecheck/test verification for lakebase-scm-utils.
 #
-# Consumers depend on this package via a git URL:
-#   "github:databricks-solutions/lakebase-scm-utils#<tag-or-sha>"
-#
-# This workflow exists so each release tag has a green build run attached,
-# so consumers can pin against a verified sha. There is no npm publish step.
+# Consumers install this package from the npm registry, pinned to an exact
+# version. This workflow attaches a green build + test run to each release tag;
+# the npm publish itself is done by publish.yml (the CD workflow).
 
 on:
   push:

@@ -3,20 +3,20 @@
 //
 // `npm prepare` fires in two very different contexts:
 //
-//   1. Package development clone   (.git/ present)
-//   2. Consumer install via npx    (github:databricks-solutions/lakebase-
-//      scm-utils#<tag>) extracts into a tmpdir with no .git/
+//   1. Package development clone        (.git/ present)
+//   2. A git/tarball install with no devDependencies
 //
 // In context (1) we want the full chain:
 //   - npm run build      (tsup; emit dist/)
 //   - husky              (install local git hooks)
 //
-// In context (2), only the build matters, and devDependencies are NOT
-// installed, so `npm run build` (tsup) would fail with `tsup: not found`.
-// The package ships pre-built dist/ on every tagged release (force-added to
-// git despite .gitignore), so consumers don't need to build. We instead
-// verify every declared bin is present in the shipped dist/ and fail loud if
-// a release shipped an incomplete dist/.
+// In context (2) devDependencies are NOT installed, so `npm run build` (tsup)
+// would fail with `tsup: not found`. The SUPPORTED consumer path is the npm
+// REGISTRY tarball, which ships the built dist/ and does NOT run prepare, so it
+// never reaches here. dist/ is built at publish time and is NOT committed to
+// git. If prepare does run without a build toolchain, we verify every declared
+// bin is present in dist/ and fail loud when it is missing, rather than
+// silently leaving an incomplete install.
 
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

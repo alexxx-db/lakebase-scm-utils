@@ -113,7 +113,7 @@ export async function createRepo(name: string, opts: CreateRepoOptions = {}): Pr
     if (name.includes("/")) {
       const { owner, repo } = parseOwnerRepo(name);
       const login = await getLogin(ctx);
-      let data;
+      let data: Awaited<ReturnType<typeof ctx.octokit.rest.repos.createForAuthenticatedUser>>["data"] | Awaited<ReturnType<typeof ctx.octokit.rest.repos.createInOrg>>["data"];
       if (owner.toLowerCase() === login.toLowerCase()) {
         ({ data } = await ctx.octokit.rest.repos.createForAuthenticatedUser({
           name: repo,

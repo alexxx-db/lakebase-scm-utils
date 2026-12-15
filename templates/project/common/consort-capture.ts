@@ -93,44 +93,49 @@ function buildOwnerIndex(consortDir: string): Map<string, TestOwner[]> {
   return index;
 }
 
-/** The feature currently on the build lane, from `.consort/next.json` — the disambiguator of last
- *  resort when a reused T-id's file does not pin a single owner (e.g. a fitness/behavior test whose
- *  test-list item carries no scenario_file). Null when unreadable. */
-function activeFeature(consortDir: string): string | null {
-  try {
-    const next = JSON.parse(readFileSync(join(consortDir, "next.json"), "utf8")) as { feature?: unknown };
-    return typeof next.feature === "string" ? next.feature : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Resolve a (test id, file) to its single owning story. One owner -> it. Several (a T-id reused across
- *  features — ids are unique only WITHIN a story) -> (1) the owner whose scenario_file basename matches
- *  the running file (a client/e2e spec pins ITSELF, so a sibling feature's same-id spec resolves to its
- *  own story); then (2) the owner in the feature currently on the build lane (next.json) — a
- *  fitness/behavior test carries no scenario_file, so during THIS feature's build its reused id belongs
- *  to the active feature's story, while another feature's same-id test already resolved via (1). Else
- *  null (skip, never mis-attribute). */
-function resolveOwner(consortDir: string, id: string, file: string): TestOwner | null {
+/** Resolve a (test id, file) to its single owning story — a property of the TEST, read from the
+ *  authoritative per-story test-list, NEVER from which feature happens to be building now. One owner
+ *  -> it. Several (a T-id reused across features — ids are unique only WITHIN a story) -> the owner
+ *  whose scenario_file basename matches the running file (a client/e2e spec, and now every test, pins
+ *  ITSELF). If the running file still can't disambiguate, return null (leave it UNSCOPED) rather than
+ *  attribute by the active feature — a full-suite re-run under a LATER feature's lane would otherwise
+ *  mis-stamp this test's rows with that feature, and the dashboard would scope them out. `next.json`
+ *  is deliberately NOT consulted: attribution follows the test's identity, not the run that executed it. */
+export function resolveOwner(consortDir: string, id: string, file: string): TestOwner | null {
   const base = /^(T\d+)/.exec(id)?.[1] ?? id;
   const index = buildOwnerIndex(consortDir);
   const owners = index.get(id) ?? index.get(base) ?? [];
   if (owners.length === 0) return null;
   if (owners.length === 1) return owners[0];
-  // (1) The owner whose scenario_file matches the running file (unique match).
+  // The owner whose scenario_file matches the running file (unique match). No active-feature fallback.
   const fileBase = basename(file || "");
   if (fileBase) {
     const byFile = owners.filter((o) => o.scenario_file && basename(o.scenario_file) === fileBase);
     if (byFile.length === 1) return byFile[0];
   }
-  // (2) Fall back to the owner in the currently-building feature (one match only).
-  const active = activeFeature(consortDir);
-  if (active) {
-    const byFeature = owners.filter((o) => o.feature_id === active);
-    if (byFeature.length === 1) return byFeature[0];
-  }
   return null;
+}
+
+/** The owner-identity request headers a test harness sends on every `/api` call so the backend's
+ *  capture stamps each read/write with the test's OWNING feature/story (app/consort_capture.py reads
+ *  these, never next.json). Empty when the owner can't be resolved — the backend then leaves the line
+ *  unscoped (kept by test id, back-compat) rather than mis-stamped. */
+export function consortOwnerHeaders(consortDir: string, id: string, file: string): Record<string, string> {
+  const owner = resolveOwner(consortDir, id, file);
+  if (!owner) return {};
+  return { "X-Consort-Feature": owner.feature_id, "X-Consort-Story": owner.story_id };
+}
+
+/** The role that RAN this suite, for per-test attribution. The deploy/promote lane re-runs the suite
+ *  as the release-engineer (verify); every other phase is the driver's build cycle. The dashboard
+ *  routes a release-engineer `test.result` to the deploy lane's Verify step, NOT the build lane's
+ *  Green, so a deploy-verify re-run never lights the driver's card. Falls back to driver on any error. */
+function testRunnerRole(consortDir: string): string {
+  try {
+    const ws = JSON.parse(readFileSync(join(consortDir, "workflow-state.json"), "utf8")) as { phase?: unknown };
+    if (ws.phase === "deploy") return "release-engineer";
+  } catch { /* best-effort: fall back to the build-cycle driver */ }
+  return "driver";
 }
 
 /** Append a durable, schema-valid `test.result` to the agent-log (+ the corpus mirror when a recording
@@ -144,7 +149,7 @@ export function recordTestResultEvent(consortDir: string, id: string, status: Te
       JSON.stringify({
         timestamp: ts,
         level: "info",
-        role: "driver",
+        role: testRunnerRole(consortDir),
         event: "test.result",
         message: `TEST ${id} ${status}`,
         metadata: { feature_id: owner.feature_id, test_id: id, status, story_id: owner.story_id, ac_id: owner.ac_id },
@@ -168,9 +173,21 @@ export function emitTableSnapshot(id: string, absFile: string, table: string, ro
     mkdirSync(dir, { recursive: true });
     const root = dirname(dir);
     const file = (absFile || "").replace(`${root}/`, "");
+    // Stamp feature/story so the dashboard scopes this snapshot per feature (test ids repeat across
+    // features). resolveOwner uses the scenario_file + the active feature to pick the owning story;
+    // omit on no resolution so the reader keeps the line by test id (back-compat).
+    const owner = resolveOwner(dir, id, absFile);
     appendFileSync(
       join(dir, "table-snapshots.jsonl"),
-      JSON.stringify({ ts: new Date().toISOString(), test_id: id, file, table, rows, row_count: rowCount }) + "\n",
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        test_id: id,
+        ...(owner ? { feature_id: owner.feature_id, story_id: owner.story_id } : {}),
+        file,
+        table,
+        rows,
+        row_count: rowCount,
+      }) + "\n",
     );
   } catch {
     /* best-effort */

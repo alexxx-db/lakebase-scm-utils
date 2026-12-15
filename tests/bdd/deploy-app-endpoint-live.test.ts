@@ -27,7 +27,7 @@ import {
   getAppEndpoint,
 } from "../../scripts/lakebase/deploy-app-endpoint";
 import { propagateCredentials } from "../../scripts/lakebase/deploy-credentials";
-import { DeployTarget } from "../../scripts/lakebase/deploy-targets";
+import type { DeployTarget } from "../../scripts/lakebase/deploy-targets";
 
 // /Workspace/Users/ is platform-protected; only existing per-user homes
 // are writable. The live test must put its source under the

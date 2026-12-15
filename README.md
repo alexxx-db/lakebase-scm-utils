@@ -48,8 +48,8 @@ Published to npm; consumers pin an exact version:
 npm install @databricks-solutions/lakebase-scm-utils@<version>
 ```
 
-(A GitHub ref also works: `npm install github:databricks-solutions/lakebase-scm-utils#v<version>`.)
-The package ships a pre-built `dist/` on every tagged release, so a consumer install skips the build.
+The published tarball ships the built `dist/`, so a consumer install needs no build step.
+(`dist/` is produced at publish time and is not committed to git; `main` is source only.)
 
 ## Development
 

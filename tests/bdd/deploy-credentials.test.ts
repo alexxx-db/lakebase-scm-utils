@@ -5,7 +5,7 @@ import {
   grantLakebasePermission,
   propagateCredentials,
 } from "../../scripts/lakebase/deploy-credentials";
-import { DeployTarget } from "../../scripts/lakebase/deploy-targets";
+import type { DeployTarget } from "../../scripts/lakebase/deploy-targets";
 
 function hasCli(): boolean {
   try {

@@ -7,6 +7,33 @@ from app.database import SessionLocal  # .env already loaded by app.database
 from app.main import app
 
 
+@pytest.fixture(scope="session", autouse=True)
+def real_branch_guard():
+    """Kit-owned, autouse: EVERY test runs against the REAL paired Lakebase branch — never localhost,
+    in-memory, or a mock. This is the single canonical branch-pin guard; roles must NOT hand-roll their
+    own (a hand-rolled copy reliably drifts to the wrong host precedence — see below).
+
+    Host precedence is DATABASE_URL-FIRST, matching app/database.py: an explicit DATABASE_URL (the
+    ephemeral-verify DSN, a CI secret, Docker) is the documented override the app honors verbatim, so the
+    EXPECTED host must be read the same way, then fall back to the LAKEBASE_HOST / DB_HOST metadata from
+    .env. Checking LAKEBASE_HOST first and ignoring DATABASE_URL is WRONG: it passes on a normal run
+    (both name the paired branch) but FALSE-FAILS under ephemeral deploy-verify, where DATABASE_URL points
+    at the ephemeral child branch while LAKEBASE_HOST still names the paired branch."""
+    import os
+
+    from sqlalchemy.engine import make_url
+
+    from app.database import engine
+
+    assert engine.dialect.name == "postgresql", engine.dialect.name
+    if os.getenv("DATABASE_URL"):
+        expected = make_url(os.environ["DATABASE_URL"]).host
+    else:
+        expected = os.getenv("LAKEBASE_HOST") or os.getenv("DB_HOST")
+    assert expected and engine.url.host == expected, (engine.url.host, expected)
+    assert engine.url.host not in ("localhost", "127.0.0.1")
+
+
 @pytest.fixture()
 def client(request):
     """FastAPI TestClient for making HTTP requests.
@@ -20,6 +47,16 @@ def client(request):
     test_id = _consort_testid(request.node)
     if test_id:
         c.headers["X-Consort-Test-Id"] = test_id
+        # Carry the test's OWNING feature/story (from the test-list by this test's file + id) so the
+        # backend stamps the OWNER, never the active feature (next.json). Absent/unresolved -> unscoped.
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        file_rel = str(Path(str(request.node.fspath))).replace(f"{root}/", "")
+        owner = _consort_test_owner(root / ".consort", test_id, file_rel)
+        if owner:
+            c.headers["X-Consort-Feature"] = owner[0] or ""
+            c.headers["X-Consort-Story"] = owner[1] or ""
     return c
 
 
@@ -113,18 +150,20 @@ def _consort_emit_test_run(test_id, status, item):
         # in consort-capture.ts) so the dashboard lights each behavior test the moment it runs, scrubbing
         # lights it at its real run position, and a replay of the recording does the same.
         _consort_record_test_result(out, test_id, status, rel, ts)
+        return ts  # the test-completion moment, reused by the table snapshot so both carry ONE ts
     except (OSError, ValueError, TypeError):
-        pass
+        return None
 
 
 def _consort_test_owner(consort_dir, test_id, file_rel):
-    """Resolve (feature_id, story_id, ac_id) for a test id from the per-story test-lists — the
-    attribution the reporter lacks (it sees only id + file). Ids are unique only WITHIN a story, so a
-    reused id has several owners: (1) the owner whose scenario_file basename matches ``file_rel`` (a
-    client/e2e spec pins ITSELF); then (2) the owner in the feature currently on the build lane
-    (``next.json``) — a fitness/behavior test carries no scenario_file, so during THIS feature's build
-    its reused id belongs to the active feature (a sibling feature's same-id test already resolved via
-    (1)). Else None (skip, never mis-key). Mirrors consort-capture.ts resolveOwner. Scoped, best-effort."""
+    """Resolve (feature_id, story_id, ac_id) for a test id from the per-story test-lists — a property
+    of the TEST, read from the authoritative test-list, NEVER from which feature happens to be building
+    now. Ids are unique only WITHIN a story, so a reused id has several owners; disambiguate by the
+    owner whose scenario_file basename matches ``file_rel`` (the running test file pins ITSELF). If the
+    running file still can't disambiguate, return None (leave it UNSCOPED) rather than attribute by the
+    active feature — a full-suite re-run under a LATER feature's lane would otherwise mis-stamp this
+    test's rows with that feature and the dashboard would scope them out. ``next.json`` is deliberately
+    NOT consulted. Mirrors consort-capture.ts resolveOwner. Scoped, best-effort."""
     try:
         import glob
         import json
@@ -148,21 +187,12 @@ def _consort_test_owner(consort_dir, test_id, file_rel):
             return None
         if len(owners) == 1:
             return owners[0][:3]
-        # (1) the owner whose scenario_file matches the running file (unique match)
+        # Disambiguate a reused id by the owner whose scenario_file matches the running file. No
+        # active-feature fallback: an unresolved id stays unscoped, never attributed to the run's feature.
         fb = os.path.basename(file_rel or "")
         by_file = [o for o in owners if o[3] and os.path.basename(o[3]) == fb]
         if len(by_file) == 1:
             return by_file[0][:3]
-        # (2) fall back to the owner in the currently-building feature (one match only)
-        try:
-            with open(os.path.join(str(consort_dir), "next.json"), encoding="utf-8") as fh:
-                active = json.load(fh).get("feature")
-        except (OSError, ValueError):
-            active = None
-        if active:
-            by_feat = [o for o in owners if o[0] == active]
-            if len(by_feat) == 1:
-                return by_feat[0][:3]
         return None
     except (OSError, ValueError, TypeError):
         return None
@@ -201,7 +231,7 @@ def _consort_record_test_result(out, test_id, status, file_rel, ts):
         pass
 
 
-def _consort_capture_tables(test_id, item):
+def _consort_capture_tables(test_id, item, ts=None):
     """Append a per-test TABLE snapshot to ``.consort/table-snapshots.jsonl``, keyed by test id: the
     rows of each public app table AS THIS TEST LEFT THEM, captured on the CALL phase (before teardown
     prunes). The dashboard shows the table 'as of' the running/selected test — same corpus/one-reader
@@ -226,7 +256,16 @@ def _consort_capture_tables(test_id, item):
         rel = str(Path(str(item.fspath))).replace(f"{root}/", "")
         out = root / ".consort"
         out.mkdir(parents=True, exist_ok=True)
-        ts = datetime.now(timezone.utc).isoformat()
+        # Stamp feature/story so the dashboard scopes this snapshot per feature (test ids repeat across
+        # features). Resolve the OWNER from the test-list by the test's own id+file — same resolution as
+        # the agent-log test.result (_consort_record_test_result) and the client reporter's resolveOwner
+        # (consort-capture.ts). Backend snapshots were previously UNSTAMPED, so once any client capture
+        # stamped the feature the dashboard's attribution filter dropped them (records missing until the
+        # feature-deploy snapshot). Omit on no resolution — the reader keeps the line by test id (back-compat).
+        owner = _consort_test_owner(out, test_id, rel)
+        # Reuse the green event's ts (threaded from makereport) so the snapshot is visible at the EXACT
+        # playhead tick the test greens — not one event later. Fall back to now() when called standalone.
+        ts = ts or datetime.now(timezone.utc).isoformat()
         lines = []
         try:
             with engine.connect() as conn:
@@ -244,12 +283,10 @@ def _consort_capture_tables(test_id, item):
                         continue
                     rows = [dict(r) for r in conn.execute(text(f'SELECT * FROM "{name}" ORDER BY 1 DESC LIMIT 50')).mappings()]
                     total = conn.execute(text(f'SELECT count(*) FROM "{name}"')).scalar()
-                    lines.append(
-                        json.dumps(
-                            {"ts": ts, "test_id": test_id, "file": rel, "table": name, "rows": rows, "row_count": total, "isolated": isolated},
-                            default=str,
-                        )
-                    )
+                    rec = {"ts": ts, "test_id": test_id, "file": rel, "table": name, "rows": rows, "row_count": total, "isolated": isolated}
+                    if owner:
+                        rec["feature_id"], rec["story_id"] = owner[0], owner[1]
+                    lines.append(json.dumps(rec, default=str))
         except SQLAlchemyError:
             return  # branch unreachable / mid-migration — skip this snapshot, never fail the test
         if lines:
@@ -325,6 +362,9 @@ def pytest_runtest_makereport(item, call):
         test_id = _consort_testid(item)
         if test_id:
             status = "green" if report.passed else "red" if report.failed else "skipped"
-            _consort_emit_test_run(test_id, status, item)
-            _consort_capture_tables(test_id, item)
+            # ONE completion timestamp: the snapshot reuses the green event's ts so the table data is
+            # visible at the exact scrub tick the test greens (not one event later — the snapshot used
+            # to be written microseconds after the green event, so `snapshot.ts <= atTs` hid it a tick).
+            ts = _consort_emit_test_run(test_id, status, item)
+            _consort_capture_tables(test_id, item, ts)
     return report

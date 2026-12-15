@@ -66,14 +66,22 @@ def _record(table: str, op: str, row: dict[str, Any]) -> None:
     buf.append({"table": table, "op": op, "row": {k: _jsonable(v) for k, v in row.items()}})
 
 
-def _flush(path: str, test_id: str, buf: list[dict[str, Any]]) -> None:
+def _flush(path: str, test_id: str, buf: list[dict[str, Any]], feature_id: str | None, story_id: str | None) -> None:
     if not buf:
         return
     ts = datetime.now(timezone.utc).isoformat()
-    lines = "".join(
-        json.dumps({"ts": ts, "test_id": test_id, "table": e["table"], "op": e["op"], "row": e["row"]}) + "\n"
-        for e in buf
-    )
+
+    def _line(e: dict[str, Any]) -> str:
+        rec: dict[str, Any] = {"ts": ts, "test_id": test_id, "table": e["table"], "op": e["op"], "row": e["row"]}
+        # Stamp feature/story so the dashboard scopes per feature; omit when unknown (reader keeps
+        # unstamped lines by test id for back-compat with older corpora).
+        if feature_id:
+            rec["feature_id"] = feature_id
+        if story_id:
+            rec["story_id"] = story_id
+        return json.dumps(rec) + "\n"
+
+    lines = "".join(_line(e) for e in buf)
     try:
         with _WRITE_LOCK:
             with open(path, "a", encoding="utf-8") as fh:
@@ -93,6 +101,14 @@ def install(app: Any, engine: Engine, base: type[DeclarativeBase]) -> None:
     @app.middleware("http")
     async def _consort_tag_request(request: Any, call_next: Any) -> Any:
         test_id = request.headers.get("x-consort-test-id")
+        # The OWNER (feature, story) travels WITH the test: the harness resolves it from the test-list
+        # by the test's own file+id and sends it on every request. Stamp THAT — never the active
+        # feature (next.json). A full-suite re-run under a LATER feature's lane would otherwise stamp
+        # this test's reads/writes with that feature, and the dashboard would scope them out (the
+        # "retrieved shows nothing" bug). Absent header -> leave unscoped (the reader keeps it by
+        # test id, back-compat), never mis-stamped.
+        feature_id = request.headers.get("x-consort-feature") or None
+        story_id = request.headers.get("x-consort-story") or None
         id_token = _TEST_ID.set(test_id)
         buf_token = _BUFFER.set([] if test_id else None)
         try:
@@ -100,7 +116,7 @@ def install(app: Any, engine: Engine, base: type[DeclarativeBase]) -> None:
         finally:
             buf = _BUFFER.get()
             if test_id and buf:
-                _flush(interactions_path, test_id, buf)
+                _flush(interactions_path, test_id, buf, feature_id, story_id)
             _BUFFER.reset(buf_token)
             _TEST_ID.reset(id_token)
 

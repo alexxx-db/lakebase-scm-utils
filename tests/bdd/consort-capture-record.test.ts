@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { recordTestResultEvent } from "../../templates/project/common/consort-capture";
+import { recordTestResultEvent, emitTableSnapshot } from "../../templates/project/common/consort-capture";
 
 let root: string;
 let consortDir: string;
@@ -63,22 +63,22 @@ describe("recordTestResultEvent: durable per-test test.result at run time", () =
     expect(agentLogEvents(consortDir).filter((e) => e.event === "test.result")).toHaveLength(1);
   });
 
-  it("falls back to the currently-building feature (next.json) for a reused id whose file pins no owner", () => {
+  it("NEVER attributes a reused id by the active feature (next.json) — an unresolvable one is left to the cycle-scoped emit", () => {
     // The real cross-feature collision: F1/S2's T9 is a client e2e spec (has a scenario_file); F6/S3's
-    // T9 is a fitness/behavior test (NO scenario_file). During F6's build the full suite runs both: F1's
-    // spec resolves to itself by file; F6's fitness test runs from a pytest file that matches no
-    // scenario_file -> must attribute to the active feature (F6), not drop the green.
+    // T9 is a fitness/behavior test (NO scenario_file). During F6's build the full suite runs both. F1's
+    // spec resolves to itself BY FILE. F6's fitness test runs from a pytest file matching no
+    // scenario_file -> UNRESOLVABLE. The reporter must NOT guess the active feature: a cross-feature
+    // re-run under a later lane would mis-stamp the row and the dashboard would scope it out. It records
+    // nothing for the unresolvable one; the kit's cycle-scoped emit (run-cycle.ts) — which holds the
+    // cycle's AUTHORITATIVE feature/story — backfills that green with the correct owner instead.
     writeStoryList("F1", "S2", [{ id: "T9", ac_id: "AC1", scenario_file: "client/tests/e2e/a.spec.ts" }]);
     writeStoryList("F6", "S3", [{ id: "T9", ac_id: "AC2" }]); // fitness: no scenario_file
-    writeFileSync(join(consortDir, "next.json"), JSON.stringify({ feature: "F6" }) + "\n");
-    // F1's own spec still resolves to F1 by file match (sibling feature unaffected by the fallback).
-    recordTestResultEvent(consortDir, "T9", "green", "client/tests/e2e/a.spec.ts", "2026-10-23T02:00:00.000Z");
-    // F6's fitness test (pytest file, matches no scenario_file) -> active-feature fallback -> F6/S3.
-    recordTestResultEvent(consortDir, "T9", "green", "tests/test_contract.py", "2026-10-23T02:00:05.000Z");
+    writeFileSync(join(consortDir, "next.json"), JSON.stringify({ feature: "F6" }) + "\n"); // MUST be ignored for attribution
+    recordTestResultEvent(consortDir, "T9", "green", "client/tests/e2e/a.spec.ts", "2026-10-23T02:00:00.000Z"); // -> F1 by file
+    recordTestResultEvent(consortDir, "T9", "green", "tests/test_contract.py", "2026-10-23T02:00:05.000Z"); // unresolvable -> NOT recorded (no active-feature guess)
     const evts = agentLogEvents(consortDir).filter((e) => e.event === "test.result");
-    expect(evts).toHaveLength(2);
+    expect(evts).toHaveLength(1);
     expect((evts[0].metadata as Record<string, unknown>).feature_id).toBe("F1");
-    expect((evts[1].metadata as Record<string, unknown>)).toMatchObject({ feature_id: "F6", story_id: "S3" });
   });
 
   it("mirrors the recorded event into the corpus when LAKEBASE_CONSORT_RECORD_DIR is set", () => {
@@ -95,5 +95,107 @@ describe("recordTestResultEvent: durable per-test test.result at run time", () =
     const mirrored = agentLogEvents(recordDir).filter((e) => e.event === "test.result");
     expect(mirrored).toHaveLength(1);
     expect(mirrored[0].message).toBe("TEST T5 red");
+  });
+});
+
+function snapshotLines(): Array<Record<string, unknown>> {
+  const f = join(consortDir, "table-snapshots.jsonl");
+  return existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+}
+// emitTableSnapshot finds `.consort` by walking up from cwd, so chdir into the temp project root.
+function inProject<T>(fn: () => T): T {
+  const cwd = process.cwd();
+  try { process.chdir(root); return fn(); } finally { process.chdir(cwd); }
+}
+
+describe("emitTableSnapshot: stamps feature/story so the dashboard scopes snapshots per feature", () => {
+  it("stamps feature_id + story_id resolved from the test-lists (test ids repeat across features)", () => {
+    writeStoryList("F2-stock-adjustment", "S1-adjust", [{ id: "T40", ac_id: "AC1", scenario_file: "tests/test_adjust.py" }]);
+    inProject(() => emitTableSnapshot("T40", join(root, "tests/test_adjust.py"), "stock_records", [{ sku: "X", quantity: 2 }], 1));
+    const lines = snapshotLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ test_id: "T40", feature_id: "F2-stock-adjustment", story_id: "S1-adjust", table: "stock_records" });
+  });
+
+  it("omits the stamp when the id resolves to NO single owner — back-compat, the reader keeps it by test id", () => {
+    // T40 owned in TWO features; the running file pins neither and there is no next.json -> unresolved.
+    writeStoryList("F1-stock-visibility", "S2", [{ id: "T40", ac_id: "AC1" }]);
+    writeStoryList("F2-stock-adjustment", "S1", [{ id: "T40", ac_id: "AC1" }]);
+    inProject(() => emitTableSnapshot("T40", join(root, "tests/unrelated.py"), "stock_records", [], 0));
+    const line = snapshotLines()[0];
+    expect(line.test_id).toBe("T40");
+    expect(line.feature_id).toBeUndefined();
+    expect(line.story_id).toBeUndefined();
+  });
+});
+
+// The PYTHON backend capturer (tests/conftest.py `_consort_capture_tables`) must stamp the snapshot
+// with the SAME owner resolution as the TS reporter's emitTableSnapshot above. It did NOT: backend
+// (pytest) snapshots were written UNSTAMPED, so once ANY client capture stamped the feature, the
+// dashboard's attribution filter (story-tables route) treated every unstamped line as foreign and
+// DROPPED it — a backend test's table records never surfaced at its per-cycle green, only at the
+// feature-deploy snapshot. This locks the parity: the capturer resolves the owner and stamps it.
+describe("python conftest _consort_capture_tables: stamps feature/story parity with the TS reporter", () => {
+  const conftestSrc = readFileSync(
+    join(__dirname, "..", "..", "templates", "project", "python", "tests", "conftest.py"),
+    "utf8",
+  );
+  // Isolate the function body so the assertions are about THIS capturer, not the file at large.
+  const body = (() => {
+    const start = conftestSrc.indexOf("def _consort_capture_tables(");
+    expect(start, "_consort_capture_tables must exist in the python conftest template").toBeGreaterThanOrEqual(0);
+    const next = conftestSrc.indexOf("\ndef ", start + 1);
+    return conftestSrc.slice(start, next === -1 ? undefined : next);
+  })();
+
+  it("resolves the owner via _consort_test_owner (same resolution as the agent-log test.result + TS reporter)", () => {
+    expect(body).toMatch(/owner\s*=\s*_consort_test_owner\(\s*out,\s*test_id,\s*rel\s*\)/);
+  });
+
+  it("stamps feature_id + story_id onto the snapshot record when the owner resolves", () => {
+    expect(body).toMatch(/if owner:/);
+    expect(body).toMatch(/rec\["feature_id"\],\s*rec\["story_id"\]\s*=\s*owner\[0\],\s*owner\[1\]/);
+  });
+
+  it("omits the stamp when unresolved (record built without feature_id/story_id by default — back-compat)", () => {
+    // The base record literal carries neither key; the stamp is added only under `if owner:`.
+    expect(body).toMatch(/rec\s*=\s*\{[^}]*"test_id":\s*test_id[^}]*\}/);
+    const recLiteral = /rec\s*=\s*\{[^}]*\}/.exec(body)?.[0] ?? "";
+    expect(recLiteral).not.toMatch(/feature_id/);
+    expect(recLiteral).not.toMatch(/story_id/);
+  });
+});
+
+// The table snapshot and the test's green `test.result` are ONE completion moment, but the snapshot
+// used to be written microseconds AFTER the green event (makereport emits green, then captures). The
+// story-tables route gates the table on `snapshot.ts <= atTs`, so at the EXACT scrub tick the test
+// greened the snapshot's later ts hid the rows — the table filled only one event tick later ("T4 goes
+// green but no data shows"). This locks the one-timestamp threading: makereport reuses the green
+// event's ts for the snapshot so both carry the identical ts.
+describe("python conftest: snapshot shares the green event's timestamp (visible at the green tick)", () => {
+  const conftestSrc = readFileSync(
+    join(__dirname, "..", "..", "templates", "project", "python", "tests", "conftest.py"),
+    "utf8",
+  );
+
+  it("_consort_emit_test_run returns the ts it used for the green test.result", () => {
+    const start = conftestSrc.indexOf("def _consort_emit_test_run(");
+    const body = conftestSrc.slice(start, conftestSrc.indexOf("\ndef ", start + 1));
+    expect(body).toMatch(/_consort_record_test_result\(out, test_id, status, rel, ts\)/);
+    expect(body).toMatch(/\n\s*return ts\b/); // the completion ts is returned for reuse
+  });
+
+  it("makereport threads that single ts into the snapshot capture", () => {
+    const start = conftestSrc.indexOf("def pytest_runtest_makereport(");
+    const body = conftestSrc.slice(start, conftestSrc.indexOf("\ndef ", start + 1) === -1 ? undefined : conftestSrc.indexOf("\ndef ", start + 1));
+    expect(body).toMatch(/ts\s*=\s*_consort_emit_test_run\(test_id,\s*status,\s*item\)/);
+    expect(body).toMatch(/_consort_capture_tables\(test_id,\s*item,\s*ts\)/);
+  });
+
+  it("_consort_capture_tables accepts the threaded ts and only falls back to now() when absent", () => {
+    const start = conftestSrc.indexOf("def _consort_capture_tables(");
+    const body = conftestSrc.slice(start, conftestSrc.indexOf("\ndef ", start + 1));
+    expect(body).toMatch(/def _consort_capture_tables\(test_id, item, ts=None\)/);
+    expect(body).toMatch(/ts\s*=\s*ts or datetime\.now\(timezone\.utc\)\.isoformat\(\)/);
   });
 });

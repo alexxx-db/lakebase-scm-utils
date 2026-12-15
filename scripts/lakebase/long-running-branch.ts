@@ -20,7 +20,7 @@
 
 import * as cp from "child_process";
 import { createBranch as createLakebaseBranch } from "./branch-create.js";
-import { LakebaseBranchInfo } from "./branch-utils.js";
+import type { LakebaseBranchInfo } from "./branch-utils.js";
 
 export interface CreateLongRunningBranchArgs {
   /** Tier name to create (e.g. 'staging', 'dev'). Used as both the git

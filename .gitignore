@@ -3,8 +3,9 @@ node_modules/
 *.log
 npm-debug.log*
 
-# Build output. Force-added (`git add -f dist`) on tagged releases so consumer
-# installs (github ref) get a pre-built dist/ without rebuilding.
+# Build output. NOT committed to git: it is built at publish and shipped in the npm
+# tarball (the release artifact). Consumers resolve a version-tag pin from the registry
+# (dist in the tarball); dev uses LAKEBASE_SCM_UTILS_DIR pointed at a built checkout.
 dist/
 
 # Local env / secrets
@@ -14,3 +15,4 @@ dist/
 
 # OS / editor
 .DS_Store
+coverage/

@@ -5,12 +5,50 @@
 // All methods read from the bundled templates/project/ tree. By default the
 // module locates it relative to its own source by walking up looking for
 // the gitignore-base marker file; tests can override with `templatesDir`.
+//
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+//  SCAFFOLD ↔ UPGRADE SURFACE CONTRACT — READ THIS WHEN YOU ADD OR CHANGE A SCAFFOLD FILE
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+//  Scaffolding (this module + scaffold-language.ts, driven by create-project.ts) only runs ONCE, at
+//  project creation. EXISTING projects get new/changed files ONLY via `consort-upgrade`
+//  (consort: consort/lakebase/upgrade.ts → `refreshSurface`). A file you add here that is NOT also
+//  wired into refreshSurface will be correct on FRESH scaffolds and STALE FOREVER on every project
+//  already in the field. That is the recurring "fix shipped but never reached the running app" bug
+//  (e.g. app/consort_capture.py stayed pre-stamp on projects pinned to a newer scm-utils).
+//
+//  SO: every time you add a file under templates/project/ or a deploy step here, CLASSIFY it and act:
+//
+//    • PROJECT-OWNED  — the user edits it after scaffold (app/main.py, app/models.py, app/routes,
+//                       client/src/**, tests/test_app.py, config like .env.example, deploy-targets.yaml).
+//                       Scaffold deploys it as a STARTING POINT. refreshSurface must NOT overwrite it.
+//                       → Nothing more to do. Do NOT add it to refreshSurface.
+//
+//    • KIT-OWNED      — generated/instrumentation/plumbing CODE the user must NOT hand-edit and that
+//                       must track the kit (scripts/**, .github/workflows/**, the per-test
+//                       instrumentation family below, substrate plumbing). A fix here is worthless to
+//                       existing projects unless it is force-refreshed on upgrade.
+//                       → You MUST add it to `refreshSurface` in consort/lakebase/upgrade.ts AND add
+//                         a BDD assertion (consort tests/bdd/upgrade-*.test.ts) that upgrade brings it
+//                         forward, so this contract is enforced by a test, not by memory.
+//
+//  Kit-owned per-test INSTRUMENTATION family (all of these are refreshed on upgrade — keep in lockstep):
+//    - common/consort-capture.ts                  (root; table-snapshot capture)
+//    - common/consort-test-reporter.ts            (root; Playwright per-test reporter)
+//    - common/tests/e2e/conftest.py               (e2e readiness)
+//    - python/tests/conftest.py                   (pytest per-test reporter)
+//    - python/app/consort_capture.py              (backend STORED/RETRIEVED row capture + feature/story stamp)
+//    - client/consort-vitest-reporter.ts          (Vitest per-test reporter)
+//    - client/tests/e2e/consort-fixtures.ts       (Playwright X-Consort-Test-Id header fixture)
+//
+//  If you add a NEW member of this family (or any other kit-owned file), add it HERE (the list above)
+//  and in refreshSurface in the same change.
+// ════════════════════════════════════════════════════════════════════════════════════════════════
 
 import * as cp from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
 import { deployLanguageProject } from "./scaffold-language.js";
+import { findTemplatesDir } from "./templates-dir.js";
 import type { ProjectLanguage, ClientFramework, DotnetMigrationTool } from "./scaffold-language.js";
 import { copyDirSubstituted } from "../util/copy-dir-substituted.js";
 import type { SpringInitializrClient } from "./spring-initializr.js";
@@ -19,31 +57,6 @@ export type { ProjectLanguage, ClientFramework };
 export type RunnerType = "self-hosted" | "github-hosted";
 export type ScaffoldReportFn = (message: string, detail?: string) => void;
 
-/**
- * Walk up from the compiled module location looking for the canonical
- * marker file (templates/project/common/.gitignore.base). Works whether
- * the module is run from src/ (tsx) or dist/ (tsc).
- */
-let cachedTemplatesDir: string | undefined;
-function findTemplatesDir(): string {
-  if (cachedTemplatesDir) return cachedTemplatesDir;
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  let dir = here;
-  for (let i = 0; i < 6; i++) {
-    const candidate = path.join(dir, "templates", "project");
-    if (fs.existsSync(path.join(candidate, "common", ".gitignore.base"))) {
-      cachedTemplatesDir = candidate;
-      return cachedTemplatesDir;
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  throw new Error(
-    `Could not locate templates/project tree relative to ${here}. ` +
-      `Pass explicit { templatesDir } to override.`
-  );
-}
 
 export interface ScaffoldOptions {
   /** Override the templates/project root. Default: auto-detected. */
@@ -517,6 +530,39 @@ export async function deployVscodeSettings(targetDir: string, opts?: ScaffoldOpt
   fs.copyFileSync(src, path.join(destDir, "settings.json"));
 }
 
+/**
+ * The per-test capture modules that live at the PROJECT ROOT. They are a pair:
+ * `consort-test-reporter.ts` imports `./consort-capture`, and the client's test
+ * surface reaches up to them from `client/` — `client/vite.config.ts` wires
+ * `setupFiles: "./tests/setup.ts"` + `reporters: […, "./consort-vitest-reporter.ts"]`,
+ * both of which `import … from "../../consort-capture"` / `"../consort-capture"`,
+ * and `client/playwright.config.ts` (and the Node-backend root `playwright.config.ts`)
+ * name `../consort-test-reporter.ts` / `./consort-test-reporter.ts` as a reporter.
+ * Without these two files at the root, `vitest run` can't start and Playwright
+ * can't load. They ship in `templates/project/common/` but are NOT part of the
+ * file-by-file static copy above, so they must be deployed explicitly.
+ */
+export const TEST_CAPTURE_ROOT_FILES = ["consort-capture.ts", "consort-test-reporter.ts"] as const;
+
+/**
+ * Deploy the root test-capture modules (TEST_CAPTURE_ROOT_FILES) from
+ * `common/` to the project root. Throws if a source template is missing (a
+ * kit packaging bug, not a user error). Returns the relative paths written.
+ */
+export function deployTestCaptureRoot(targetDir: string, opts?: ScaffoldOptions): string[] {
+  const src = commonDir(opts);
+  const written: string[] = [];
+  for (const rel of TEST_CAPTURE_ROOT_FILES) {
+    const from = path.join(src, rel);
+    if (!fs.existsSync(from)) {
+      throw new Error(`Kit template missing: ${from}`);
+    }
+    fs.copyFileSync(from, path.join(targetDir, rel));
+    written.push(rel);
+  }
+  return written;
+}
+
 /** Deploy .gitignore: common/.gitignore.base + <language>/.gitignore.extra. */
 export async function deployGitignore(
   targetDir: string,
@@ -675,6 +721,10 @@ export interface ScaffoldStaticAllResult {
   /** `client/*` files written when the React SPA client was scaffolded
    *  (clientFramework="react"); empty/omitted otherwise. */
   client?: string[];
+  /** Root per-test capture modules (consort-capture.ts, consort-test-reporter.ts)
+   *  written for a Node-flavored test surface (React client or Node backend);
+   *  empty/omitted for Python/Java backends with no React client. */
+  testCapture?: string[];
 }
 
 /**
@@ -793,6 +843,19 @@ export async function scaffoldAll(args: ScaffoldAllArgs): Promise<ScaffoldStatic
       templatesDir: args.templatesDir,
     });
     if (client.length > 0) staticResult.client = client;
+  }
+
+  // Root per-test capture modules (consort-capture.ts + consort-test-reporter.ts).
+  // A Node-flavored test surface reaches up to these at the project root: the
+  // React client's vitest reporter + setup + playwright config, and the Node
+  // backend's root playwright config. Without them `vitest run` / Playwright
+  // fail to load (the scaffold-defect halt). Python/Java backends with no React
+  // client use conftest.py and never import the .ts pair, so skip them.
+  if (args.clientFramework === "react" || language === "nodejs") {
+    report("Deploying root test-capture modules");
+    staticResult.testCapture = deployTestCaptureRoot(args.targetDir, {
+      templatesDir: args.templatesDir,
+    });
   }
 
   return staticResult;

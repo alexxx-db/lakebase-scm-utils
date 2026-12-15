@@ -25,7 +25,7 @@ import {
   mergePullRequest,
   listWorkflowRuns,
   fastForwardBranch,
-  WorkflowRunSummary,
+  type WorkflowRunSummary,
 } from "../github/pr.js";
 
 export interface ReleaseArgs {

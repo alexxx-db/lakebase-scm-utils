@@ -16,9 +16,9 @@ import { sanitizeBranchName } from "../util/sanitize-branch-name.js";
 import { asBranchName, looksLikeBranchUid } from "./branch-id.js";
 import {
   LakebaseBranchError,
-  LakebaseBranchInfo,
+  type LakebaseBranchInfo,
   LakebaseBranchTtlTooLongError,
-  BranchLookupOpts,
+  type BranchLookupOpts,
   cacheProjectRetention,
   getBranchByName,
   getCachedProjectRetention,

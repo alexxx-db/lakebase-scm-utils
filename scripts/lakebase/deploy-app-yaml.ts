@@ -20,7 +20,7 @@
 // only piece a contributor would customize, so we preserve it from any
 // existing file.
 
-import { DeployTarget } from "./deploy-targets.js";
+import type { DeployTarget } from "./deploy-targets.js";
 
 export interface GenerateAppYamlOptions {
   /** Pre-existing app.yaml contents. When supplied, the `command:` block
@@ -161,7 +161,7 @@ function formatAppYaml(command: string[], env: EnvEntry[]): string {
 }
 
 function quoteIfNeeded(s: string): string {
-  if (/[\s:#\[\]{},&*!|>'"%@`]/.test(s)) {
+  if (/[\s:#[\]{},&*!|>'"%@`]/.test(s)) {
     return `"${escapeDoubleQuoted(s)}"`;
   }
   return s;

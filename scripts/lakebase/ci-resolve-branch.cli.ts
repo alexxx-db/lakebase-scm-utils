@@ -83,13 +83,13 @@ Flags:
   --github-env                 Append vars to $GITHUB_ENV (heredoc for secrets)
                                AND emit NON-SECRET KEY='value' to stdout for the
                                caller to \`eval\` within the same step.
-  --database <name>            Database name (default: databricks_postgres).
+  --database <name>            Database name (default: $PGDATABASE, else databricks_postgres).
 
 Requires:
   LAKEBASE_PROJECT_ID env (project id; the CLI inherits this).
   Authenticated databricks CLI on PATH (DATABRICKS_HOST/DATABRICKS_TOKEN or .databrickscfg).
 
-Outputs (KEY='value' shell-eval form, with --github-env also written to \$GITHUB_ENV):
+Outputs (KEY='value' shell-eval form, with --github-env also written to $GITHUB_ENV):
   LAKEBASE_BRANCH_NAME    – e.g. "production" / "feature-foo" / "ci-pr-42"
   LAKEBASE_BRANCH_PATH    – projects/<id>/branches/<name>
   LAKEBASE_BRANCH_STATUS  – CREATED | EXISTS | VERIFIED | RECREATED | UNVERIFIED

@@ -10,5 +10,27 @@ export default defineConfig({
     // of real git subprocesses against tempdir bare repos. Under parallel
     // workers a single test can cross a tight timeout; 30s gives headroom.
     testTimeout: 30_000,
+    // Coverage scope (Labs >80% + Codecov). Measures the substrate's own source
+    // (scripts/); excludes dist, node_modules, tests, templates, and CLI
+    // entrypoints. `all: true` counts untested source as 0 for an honest denominator.
+    coverage: {
+      provider: "v8",
+      all: true,
+      reporter: ["text-summary", "lcov"],
+      include: ["scripts/**/*.ts"],
+      exclude: [
+        "**/*.d.ts",
+        "**/*.test.ts",
+        "**/*.cli.ts",
+        "**/dist/**",
+        "**/node_modules/**",
+        "tests/**",
+        "templates/**",
+        "docs/**",
+        "skills/**",
+        "**/.venv*",
+        "**/*.config.*",
+      ],
+    },
   },
 });
