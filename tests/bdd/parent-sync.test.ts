@@ -93,6 +93,26 @@ describe("syncWithParent", () => {
     expect(g(feat, "status", "--porcelain")).toBe("");
   });
 
+  it("the HIL transcript the parent stopped tracking stays untracked: both sides kept on disk, ignored", async () => {
+    // Phase 2-4 live (Copilot F3): staging stopped tracking .consort/correspondence.jsonl; F3's branch still
+    // tracked it, and its merge (union rule) put the file back onto staging in the PR.
+    const T = ".consort/correspondence.jsonl";
+    const [feat, sib] = setup({ [T]: '{"n":0}\n', "app.py": "a\n" });
+    put(feat, T, '{"n":0}\n{"f":"F3"}\n');
+    g(feat, "commit", "-qam", "f3");
+    g(sib, "rm", "-q", "--cached", T);
+    put(sib, ".gitignore", `${T}\n`);
+    g(sib, "add", ".gitignore");
+    g(sib, "commit", "-qm", "stop tracking the kit's run state");
+    g(sib, "push", "-q", "origin", "staging");
+    const r = await syncWithParent({ projectDir: feat, parent: "staging" });
+    expect(r.kind).toBe("merged");
+    expect(g(feat, "ls-files", "--", T)).toBe("");
+    expect(fs.readFileSync(path.join(feat, T), "utf8")).toContain('"F3"');
+    expect(g(feat, "diff", "--name-only", "origin/staging", "HEAD")).not.toContain(T);
+    expect(g(feat, "status", "--porcelain")).toBe("");
+  });
+
   it("a real code conflict aborts the merge and leaves the branch exactly as it was", async () => {
     const [feat, sib] = setup({ "app.py": "a\n" });
     put(feat, "app.py", "feature\n");
