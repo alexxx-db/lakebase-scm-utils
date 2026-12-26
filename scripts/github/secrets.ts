@@ -3,6 +3,7 @@
 // set`. Ported from src/utils/githubSecrets.ts + src/services/githubService.ts.
 
 import { Octokit, RequestError } from "octokit";
+import { githubClient } from "./client.js";
 import sodium from "tweetsodium";
 import { resolveGitHubToken } from "./auth.js";
 import { parseOwnerRepo } from "../util/parse-owner-repo.js";
@@ -18,7 +19,7 @@ export class GitHubSecretsError extends Error {
 
 async function getOctokit(): Promise<Octokit> {
   const token = await resolveGitHubToken();
-  return new Octokit({ auth: token });
+  return githubClient(token);
 }
 
 function wrap(err: unknown, context: string): never {

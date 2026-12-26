@@ -9,6 +9,7 @@
 // best-effort.
 
 import { Octokit, RequestError } from "octokit";
+import { githubClient } from "./client.js";
 import { resolveGitHubToken } from "./auth.js";
 import { parseOwnerRepo } from "../util/parse-owner-repo.js";
 import { deleteBranch } from "../lakebase/branch-delete.js";
@@ -23,7 +24,7 @@ export class GitHubPullRequestError extends Error {
 
 async function octokit(): Promise<Octokit> {
   const token = await resolveGitHubToken();
-  return new Octokit({ auth: token });
+  return githubClient(token);
 }
 
 function wrap(err: unknown, context: string): never {

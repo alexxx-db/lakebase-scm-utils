@@ -7,8 +7,9 @@
  * prepare-pr merges `origin/<parent>` in first and the PR's CI then verifies the INTEGRATED branch.
  *
  * Kit-owned run state under `.consort/` resolves by rule, never by a human:
- *   - append-only / additive records (the correspondence log, the shared IA doc) take BOTH sides
- *     (a line-level union merge);
+ *   - the kit's never-tracked run state (the HIL transcript): both sides' lines are kept ON DISK and the
+ *     file leaves the index, so a merge never carries it back onto a branch that stopped tracking it;
+ *   - additive records (the shared IA doc) take BOTH sides (a line-level union merge);
  *   - the smells log merges as JSON (both sides' records survive);
  *   - a lane's own runtime state (its deploy pid, serve registry, drive-phase pointer) keeps the
  *     FEATURE branch's copy.
@@ -23,7 +24,11 @@ import * as path from "node:path";
 import { exec } from "../util/exec.js";
 
 /** Kit-owned files that merge as a union of both sides (additive records). */
-export const UNION_MERGE_PATHS = [".consort/correspondence.jsonl", ".consort/design/ia.md"] as const;
+export const UNION_MERGE_PATHS = [".consort/design/ia.md"] as const;
+/** The kit's run state, never tracked (the scaffold's .gitignore ignores it): a conflict on it keeps both
+ *  sides' lines on disk and untracks it. Consort's run-state list owns the full set (lane mirrors and the
+ *  lane record are directories a merge never conflicts on as files). */
+export const UNTRACKED_RUN_STATE_PATHS = [".consort/correspondence.jsonl"] as const;
 /** Kit-owned per-lane runtime state: keep the FEATURE branch's copy (the lane's own deploy pid, serve
  *  registry, and coarse drive-phase pointer). */
 export const OURS_MERGE_PATHS = [
@@ -123,6 +128,15 @@ async function unionResolve(cwd: string, file: string): Promise<void> {
   }
 }
 
+/** Ignore an untracked run-state file in the project's .gitignore (staged with the merge) when missing. */
+async function ignoreRunState(cwd: string, file: string): Promise<void> {
+  const gi = path.join(cwd, ".gitignore");
+  const before = fs.existsSync(gi) ? fs.readFileSync(gi, "utf8") : "";
+  if (before.split("\n").includes(file)) return;
+  fs.writeFileSync(gi, `${before}${before === "" || before.endsWith("\n") ? "" : "\n"}${file}\n`);
+  await git(cwd, "add -- .gitignore");
+}
+
 /** Alembic revision graph of a project: revision id -> its down_revision ids. Empty when not alembic. */
 /** The alembic versions dir, relative to the project (from alembic.ini's script_location), or undefined. */
 export function alembicVersionsDir(projectDir: string): string | undefined {
@@ -201,10 +215,16 @@ export async function resolveKitConflicts(
   const conflicted = (await git(cwd, "diff --name-only --diff-filter=U")).split("\n").filter(Boolean);
   const union = new Set<string>(UNION_MERGE_PATHS);
   const feature = new Set<string>(OURS_MERGE_PATHS);
-  const remaining = conflicted.filter((f) => !union.has(f) && !feature.has(f) && f !== SMELLS_LOG_PATH);
+  const runState = new Set<string>(UNTRACKED_RUN_STATE_PATHS);
+  const remaining = conflicted.filter((f) => !union.has(f) && !feature.has(f) && !runState.has(f) && f !== SMELLS_LOG_PATH);
   const resolved: string[] = [];
   for (const f of conflicted) {
-    if (feature.has(f)) {
+    if (runState.has(f)) {
+      await unionResolve(cwd, f);
+      await git(cwd, `rm -q --cached -- ${JSON.stringify(f)}`);
+      await ignoreRunState(cwd, f);
+      resolved.push(f);
+    } else if (feature.has(f)) {
       await git(cwd, `checkout --${featureSide} -- ${JSON.stringify(f)}`);
       await git(cwd, `add -- ${JSON.stringify(f)}`);
       resolved.push(f);
