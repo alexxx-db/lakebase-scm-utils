@@ -2,6 +2,35 @@
 
 All notable changes to `@databricks-solutions/lakebase-scm-utils` are documented here.
 
+## 0.3.23 - 2026-12-26
+
+Fixes found running Consort's parallel lanes (features built at once, each rebased onto the parent tier the
+earlier ones moved) live on Claude Code and Copilot CLI.
+
+### Fixed
+
+- **A merge or rebase never carries the HIL transcript back onto a branch.** `.consort/correspondence.jsonl`
+  is the kit's never-tracked run state. It moved from `UNION_MERGE_PATHS` to the new
+  `UNTRACKED_RUN_STATE_PATHS`: a conflict on it (a feature branch that still tracks it, merged or squash-rebased
+  onto a tier that stopped tracking it) keeps both sides' lines on disk, removes it from the index and adds
+  its ignore line. Before, the union rule re-tracked it, so a feature's PR put it back onto the tier and the
+  main checkout could no longer fast-forward.
+- **The scaffold ignores the kit's per-working-tree state.** `.gitignore.base` now ignores the lane mirrors
+  (`.consort/lanes/`), the lane record (`.consort/parallel/`), the HIL transcript
+  (`.consort/correspondence.jsonl`) and a dev scaffold's local kit dirs (`.lakebase/kit-local-dir`,
+  `.lakebase/scm-utils-local-dir`). A lane's accept commit had swept its mirrored timeline into a merged PR.
+
+### Changed
+
+- **Every GitHub REST request pins API version `2026-03-10`** through one client (`scripts/github/client.ts`,
+  `githubClient`), used by the PR, repo, runner and secrets calls. A request without the header ran under
+  2022-11-28, whose support ends 2028-03-10, and Octokit warned on each call.
+
+### Upgrade notes
+
+- Projects scaffolded before this version keep their `.gitignore`; Consort's main-checkout sync and its
+  integrate step stop tracking the run state on existing projects.
+
 ## 0.3.22 - 2026-12-22
 
 Fixes found by running Consort's parallel sprint (several features built concurrently, each rebased onto the
