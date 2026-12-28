@@ -5,10 +5,10 @@
 // fake package dir + a pre-seeded cache, so they never hit the network/npm.
 //
 // Two packages back a scaffolded project and lk routes each bin to its owner:
-// `lakebase-sftdd-*` / `lakebase-tdd-*` -> the SFTDD kit; everything else -> the
-// substrate (lakebase-scm-utils). The kit's PACKAGE name is not hardcoded in the
+// `consort-*` -> the Consort kit; everything else -> the substrate
+// (lakebase-scm-utils), falling back to the kit for its lakebase-* bins. The kit's PACKAGE name is not hardcoded in the
 // shim: it comes from $LAKEBASE_KIT_PACKAGE or .lakebase/kit-package, so these
-// tests SUPPLY it (a fake kit package name). The sftdd-bin tests below exercise the
+// tests SUPPLY it (a fake kit package name). The consort-bin tests below exercise the
 // KIT route (LAKEBASE_KIT_DIR / kit-ref / kit cache), and a dedicated block
 // exercises the default substrate route.
 
@@ -38,24 +38,24 @@ afterEach(() => rmSync(work, { recursive: true, force: true }));
 
 /** Lay out a fake kit install (package.json bin map + a dist stub that echoes
  *  its argv as JSON) so we can assert resolution + exec without a real kit.
- *  Uses an sftdd bin so lk routes it to the kit. */
+ *  Uses a consort- bin so lk routes it to the kit. */
 function fakeKitDir(dir: string): string {
   mkdirSync(join(dir, "dist"), { recursive: true });
   writeFileSync(
     join(dir, "package.json"),
-    // A sftdd-prefixed bin (routes to the kit up front) plus a kit bin with NO
-    // sftdd-/tdd- prefix (lakebase-resolve-sftdd-dir), which reaches the kit only
-    // via the substrate->kit fallback.
+    // A consort- bin (routes to the kit up front) plus a kit bin with NO consort-
+    // prefix (lakebase-resolve-consort-dir), which reaches the kit only via the
+    // substrate->kit fallback.
     JSON.stringify({
       name: PKG,
-      bin: { "lakebase-sftdd-log": "dist/echo.js", "lakebase-resolve-sftdd-dir": "dist/echo.js" },
+      bin: { "consort-log": "dist/echo.js", "lakebase-resolve-consort-dir": "dist/echo.js" },
     }),
   );
   writeFileSync(join(dir, "dist", "echo.js"), "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n");
   return dir;
 }
 
-/** Fake substrate (scm-utils) install with a non-sftdd bin, which lk routes to
+/** Fake substrate (scm-utils) install with a non-consort bin, which lk routes to
  *  the substrate rather than the kit. */
 function fakeScmUtilsDir(dir: string): string {
   mkdirSync(join(dir, "dist"), { recursive: true });
@@ -81,7 +81,7 @@ function runLk(args: string[], env: Record<string, string>, cwd = work) {
 describe("lk resolver shim", () => {
   it("execs the bin's dist JS and forwards args (LAKEBASE_KIT_DIR override)", () => {
     const kit = fakeKitDir(join(work, "kit"));
-    const r = runLk(["lakebase-sftdd-log", "--read", "--feature", "F1"], { LAKEBASE_KIT_DIR: kit });
+    const r = runLk(["consort-log", "--read", "--feature", "F1"], { LAKEBASE_KIT_DIR: kit });
     expect(r.status, r.stderr).toBe(0);
     // The stub echoes its received args, proving node ran the mapped dist file
     // with everything after the bin name forwarded.
@@ -92,7 +92,7 @@ describe("lk resolver shim", () => {
     const cache = join(work, "cache");
     const kit = fakeKitDir(join(cache, PKG_BASE, "myref", "node_modules", PKG));
     void kit;
-    const r = runLk(["lakebase-sftdd-log", "--x"], { XDG_CACHE_HOME: cache, LAKEBASE_KIT_REF: "myref", LAKEBASE_KIT_PACKAGE: PKG });
+    const r = runLk(["consort-log", "--x"], { XDG_CACHE_HOME: cache, LAKEBASE_KIT_REF: "myref", LAKEBASE_KIT_PACKAGE: PKG });
     expect(r.status, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual(["--x"]);
   });
@@ -103,7 +103,7 @@ describe("lk resolver shim", () => {
     const proj = join(work, "proj");
     mkdirSync(join(proj, ".lakebase"), { recursive: true });
     writeFileSync(join(proj, ".lakebase", "kit-ref"), "fileref\n");
-    const r = runLk(["lakebase-sftdd-log"], { XDG_CACHE_HOME: cache, LAKEBASE_KIT_REF: "", LAKEBASE_KIT_PACKAGE: PKG }, proj);
+    const r = runLk(["consort-log"], { XDG_CACHE_HOME: cache, LAKEBASE_KIT_REF: "", LAKEBASE_KIT_PACKAGE: PKG }, proj);
     expect(r.status, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual([]);
   });
@@ -119,7 +119,7 @@ describe("lk resolver shim", () => {
     mkdirSync(join(proj, ".lakebase"), { recursive: true });
     writeFileSync(join(proj, ".lakebase", "kit-ref"), "committedref\n");
     writeFileSync(join(proj, ".lakebase", "kit-ref.local"), "localref\n");
-    const r = runLk(["lakebase-sftdd-log", "--pinned"], { XDG_CACHE_HOME: cache, LAKEBASE_KIT_REF: "", LAKEBASE_KIT_PACKAGE: PKG }, proj);
+    const r = runLk(["consort-log", "--pinned"], { XDG_CACHE_HOME: cache, LAKEBASE_KIT_REF: "", LAKEBASE_KIT_PACKAGE: PKG }, proj);
     expect(r.status, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual(["--pinned"]);
   });
@@ -134,35 +134,48 @@ describe("lk resolver shim", () => {
     const kitLocal = fakeKitDir(join(work, "kitlocal"));
     const proj = join(work, "proj");
     mkdirSync(join(proj, ".lakebase"), { recursive: true });
-    writeFileSync(join(proj, ".lakebase", "kit-ref"), "sftdd-capture-local\n");
+    writeFileSync(join(proj, ".lakebase", "kit-ref"), "consort-capture-local\n");
     writeFileSync(join(proj, ".lakebase", "kit-local-dir"), `${kitLocal}\n`);
     // Cache is COLD (never seeded) for this ref.
-    const r = runLk(["lakebase-sftdd-log", "--z"], { XDG_CACHE_HOME: cache, LAKEBASE_KIT_REF: "", LAKEBASE_KIT_PACKAGE: PKG }, proj);
+    const r = runLk(["consort-log", "--z"], { XDG_CACHE_HOME: cache, LAKEBASE_KIT_REF: "", LAKEBASE_KIT_PACKAGE: PKG }, proj);
     expect(r.status, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual(["--z"]);
     expect(r.stderr).toMatch(/recovered from .*kit-local-dir/);
     // Re-planted the cache symlink so later calls hit the fast path.
-    expect(existsSync(join(cache, PKG_BASE, "sftdd-capture-local", "node_modules", PKG))).toBe(true);
+    expect(existsSync(join(cache, PKG_BASE, "consort-capture-local", "node_modules", PKG))).toBe(true);
   });
 
   it("exits non-zero for an unknown bin", () => {
-    // An sftdd-prefixed name routes to the (overridden) kit so resolution succeeds
+    // A consort- name routes to the (overridden) kit so resolution succeeds
     // and the failure is the bin-map lookup, not a network install.
     const kit = fakeKitDir(join(work, "kit"));
-    const r = runLk(["lakebase-sftdd-not-a-bin"], { LAKEBASE_KIT_DIR: kit });
+    const r = runLk(["consort-not-a-bin"], { LAKEBASE_KIT_DIR: kit });
     expect(r.status).not.toBe(0);
     expect(r.stderr).toMatch(/unknown/i);
   });
 
-  it("falls back to the kit for a kit bin without the sftdd-/tdd- prefix (lakebase-resolve-sftdd-dir)", () => {
-    // The routing bug the stockflow replay caught: a kit bin with no sftdd-/tdd-
+  it("a legacy lakebase-sftdd-* / lakebase-tdd-* name is an unknown bin (the aliases were removed)", () => {
+    // The pre-Consort aliases are gone from the kit, so lk neither routes them to the kit
+    // nor prints a deprecation notice: a legacy name fails like any other unknown bin.
+    const kit = fakeKitDir(join(work, "kit"));
+    const scm = fakeScmUtilsDir(join(work, "scm"));
+    for (const legacy of ["lakebase-sftdd-log", "lakebase-tdd-log"]) {
+      const r = runLk([legacy], { LAKEBASE_KIT_DIR: kit, LAKEBASE_SCM_UTILS_DIR: scm });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/unknown bin/);
+      expect(r.stderr).not.toMatch(/deprecated/);
+    }
+  });
+
+  it("falls back to the kit for a kit bin without the consort- prefix (lakebase-resolve-consort-dir)", () => {
+    // The routing bug the stockflow replay caught: a kit bin with no consort-
     // prefix defaults to the substrate, which does not define it. With the kit in
     // use (LAKEBASE_KIT_DIR set) the substrate->kit fallback resolves it from the
     // kit, so ownership follows each package's bin map, not a hardcoded prefix.
     const kit = fakeKitDir(join(work, "kit"));
     const scm = fakeScmUtilsDir(join(work, "scm"));
     const r = runLk(
-      ["lakebase-resolve-sftdd-dir", "--project-dir", "/x"],
+      ["lakebase-resolve-consort-dir", "--project-dir", "/x"],
       { LAKEBASE_KIT_DIR: kit, LAKEBASE_SCM_UTILS_DIR: scm },
     );
     expect(r.status, r.stderr).toBe(0);
@@ -226,16 +239,16 @@ describe("lk resolver shim", () => {
     mkdirSync(join(proj, ".lakebase"), { recursive: true });
     writeFileSync(join(proj, ".lakebase", "kit-ref"), "fileref\n");
     writeFileSync(join(proj, ".lakebase", "kit-package"), `${PKG}\n`);
-    const r = runLk(["lakebase-sftdd-log", "--k"], { XDG_CACHE_HOME: cache, LAKEBASE_KIT_REF: "" }, proj);
+    const r = runLk(["consort-log", "--k"], { XDG_CACHE_HOME: cache, LAKEBASE_KIT_REF: "" }, proj);
     expect(r.status, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual(["--k"]);
   });
 
   it("fails clearly when the kit package is not configured (no override, no kit-package)", () => {
-    // A sftdd bin routes to the kit, but with no LAKEBASE_KIT_DIR override and no
+    // A consort- bin routes to the kit, but with no LAKEBASE_KIT_DIR override and no
     // kit-package config the shim cannot know the kit package, so it errors instead
     // of building a broken github:databricks-solutions/ URL.
-    const r = runLk(["lakebase-sftdd-log"], { XDG_CACHE_HOME: join(work, "cache"), LAKEBASE_KIT_REF: "someref" });
+    const r = runLk(["consort-log"], { XDG_CACHE_HOME: join(work, "cache"), LAKEBASE_KIT_REF: "someref" });
     expect(r.status).not.toBe(0);
     expect(r.stderr).toMatch(/kit package not configured|kit-package/i);
   });
@@ -246,7 +259,7 @@ describe("lk resolver shim", () => {
     // one-time (here: doomed/offline) install just to show --help — the alarming "my
     // --help refreshed the cache?!" surprise. Instead it exits 0 with a clear note and
     // never execs the bin. (No network: a real install attempt would time out/fail.)
-    const r = runLk(["lakebase-sftdd-log", "--help"], { XDG_CACHE_HOME: join(work, "cache"), LAKEBASE_KIT_REF: "coldref", LAKEBASE_KIT_PACKAGE: PKG });
+    const r = runLk(["consort-log", "--help"], { XDG_CACHE_HOME: join(work, "cache"), LAKEBASE_KIT_REF: "coldref", LAKEBASE_KIT_PACKAGE: PKG });
     expect(r.status, r.stderr).toBe(0);
     expect(r.stderr).toMatch(/not downloading the toolkit just to show '--help'|lk --warm/i);
     expect(r.stdout).toBe(""); // the bin never ran, so no echoed argv
@@ -257,13 +270,13 @@ describe("lk resolver shim", () => {
     // prints instantly exactly as before (the flag is forwarded to the bin).
     const cache = join(work, "cache");
     fakeKitDir(join(cache, PKG_BASE, "warmref", "node_modules", PKG));
-    const r = runLk(["lakebase-sftdd-log", "--help"], { XDG_CACHE_HOME: cache, LAKEBASE_KIT_REF: "warmref", LAKEBASE_KIT_PACKAGE: PKG });
+    const r = runLk(["consort-log", "--help"], { XDG_CACHE_HOME: cache, LAKEBASE_KIT_REF: "warmref", LAKEBASE_KIT_PACKAGE: PKG });
     expect(r.status, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual(["--help"]);
   });
 });
 
-describe("lk substrate routing (default, non-sftdd bins)", () => {
+describe("lk substrate routing (default, non-consort bins)", () => {
   it("routes a non-sftdd bin to scm-utils (LAKEBASE_SCM_UTILS_DIR override)", () => {
     const scm = fakeScmUtilsDir(join(work, "scm"));
     const r = runLk(["lakebase-scm-doctor", "--json"], { LAKEBASE_SCM_UTILS_DIR: scm });
