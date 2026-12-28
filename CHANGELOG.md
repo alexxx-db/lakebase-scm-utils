@@ -2,6 +2,27 @@
 
 All notable changes to `@databricks-solutions/lakebase-scm-utils` are documented here.
 
+## 0.3.24 - 2026-12-28
+
+Follows Consort's removal of its legacy `sftdd` / `tdd` names.
+
+### Changed
+
+- **`scripts/lk` routes `consort-*` to the Consort kit.** The kit's `consort-*` bins go to the kit up front;
+  its `lakebase-*` bins (`lakebase-resolve-consort-dir`, `lakebase-adopt-consort`) still reach it through the
+  substrate-to-kit fallback.
+
+### Removed
+
+- **The legacy `lakebase-sftdd-*` / `lakebase-tdd-*` routing and its deprecation notice.** The kit removed
+  those aliases, so `lk` treats a legacy name like any other unknown bin (exit 2, `unknown bin`). A pre-rename
+  `.sftdd/` or `.tdd/` directory still marks a project as using the kit (the kit migrates it).
+
+### Upgrade notes
+
+- A project's `scripts/lk` is its scaffolded copy; it picks this up when the kit refreshes the project's kit
+  files. An older `lk` still runs every current `consort-*` / `lakebase-*` name.
+
 ## 0.3.23 - 2026-12-26
 
 Fixes found running Consort's parallel lanes (features built at once, each rebased onto the parent tier the
