@@ -2,6 +2,25 @@
 
 All notable changes to `@databricks-solutions/lakebase-scm-utils` are documented here.
 
+## 0.3.25 - 2026-12-28
+
+Found running Consort's parallel sprint live (Action Tracker, several features at once): a test that
+asserts on a log record failed the feature deploy-verify whenever it ran after a migration test.
+
+### Fixed
+
+- **A migration test leaves logging as it found it.** The scaffold's `alembic/env.py` called
+  `fileConfig(alembic.ini)`, whose default `disable_existing_loggers=True` switches off every logger that
+  already exists (the app's and the test client's). Migration tests and the conftest's restore-to-head
+  teardown run Alembic in-process, so a later log assertion failed depending on test order and passed
+  alone. `env.py` now keeps existing loggers, and the migration-test teardown restores each logger's
+  disabled flag and the root level it found.
+
+### Upgrade notes
+
+- The conftest is kit-owned: Consort refreshes it into existing projects, which covers a project whose
+  `env.py` predates this fix. `env.py` itself is project code and changes only for new scaffolds.
+
 ## 0.3.24 - 2026-12-28
 
 Follows Consort's removal of its legacy `sftdd` / `tdd` names.
