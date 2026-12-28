@@ -60,8 +60,8 @@ Each operation has a CLI bin AND a matching MCP tool. JS/TS callers can also imp
 **Backup** (`lakebase-cut-backup`)
 - Cut a no-expiry backup branch off a source branch
 
-**TDD adoption** (`lakebase-adopt-sftdd`)
-- Brownfield-only sibling to `lakebase-create-project`. Drops the `.sftdd/` workflow tree into an existing repo, reports drift on re-runs (`--update`), and can overwrite drifted templates (`--force`) or preview without writing (`--dry-run`).
+**Consort adoption** (`lakebase-adopt-consort`, from the Consort kit)
+- Brownfield-only sibling to `lakebase-create-project`. Drops the `.consort/` workflow tree into an existing repo, reports drift on re-runs (`--update`), and can overwrite drifted templates (`--force`) or preview without writing (`--dry-run`).
 
 **Infra test runner** (`lakebase-infra-runner`)
 - Runs the `[Infra]`-tag suite for a Lakebase branch (schema-diff, migration status, endpoint readiness). Reads `--instance` / `--branch` flags first, then falls back to `LAKEBASE_PROJECT_ID` / `LAKEBASE_BRANCH_ID` so the same invocation works in a fresh dev shell (env set by the post-checkout hook) and in CI (env set by the resolve-credentials step). Exit codes: 0 = pass, 1 = check failed, 2 = input-validation. `--junit-output <path>` emits a JUnit XML report.
@@ -224,7 +224,7 @@ The same flow applies to the `--enable-e2e`-scaffolded `playwright.config.ts` + 
 | `lakebase-cut-backup` | Cut a no-expiry backup branch off a source branch. |
 | `lakebase-detect-language` | Detect project language for CI step outputs (`java` / `kotlin` / `python` / `nodejs`). |
 | `lakebase-github-token` | Resolve / diagnose the GitHub token via the same auth chain CI uses. |
-| `lakebase-adopt-sftdd` | Drop the `.sftdd/` workflow tree into an existing repo. Supports `--update`, `--force`, `--dry-run`. |
+| `lakebase-adopt-consort` | (Consort kit) Drop the `.consort/` workflow tree into an existing repo. Supports `--update`, `--force`, `--dry-run`. |
 | `lakebase-infra-runner` | Run the `[Infra]`-tag suite (schema-diff + migration status + endpoint readiness) for a branch. Used by scaffolded `test:infra` scripts. |
 | `lakebase-update-commands` | Refresh a scaffolded project's `.claude/commands/{design,build}.md` from the kit's current templates. Interactive per-file confirm by default; `--force` skips prompts, `--dry-run` previews, `--json` emits a structured report. Hook files (`<name>.{pre,post}-hook.md`) are NEVER touched. |
 | `lakebase-feature-status` | One-screen snapshot of a TDD feature's workflow state. Pairs with `consort`. |
