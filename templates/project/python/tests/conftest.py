@@ -87,10 +87,31 @@ def _restore_migration_head_after_each_test(request):
     test cannot have changed the schema and needs no restore. Restoring after every
     test ran a full alembic env-load + DB round-trip (~1-2s) after each of the many
     non-migration tests to 'restore' a schema they never touched , the dominant cost
-    of the non-migration pass. Skipping it there is safe by construction."""
-    yield
+    of the non-migration pass. Skipping it there is safe by construction.
+
+    A migration test also leaves LOGGING as it found it: Alembic's env.py configures logging from
+    alembic.ini (a project scaffolded before env.py kept existing loggers disables every logger that
+    exists), so after the restore each logger gets back its pre-test disabled flag and the root its level.
+    Otherwise every later test that asserts on a log record fails when it runs after a migration test."""
     if request.node.get_closest_marker("migration") is None:
+        yield
         return  # a non-migration test cannot have altered the schema (marker smell enforces it)
+    import logging
+
+    loggers_before = {n: lg.disabled for n, lg in logging.root.manager.loggerDict.items() if isinstance(lg, logging.Logger)}
+    root_level_before = logging.root.level
+    yield
+    try:
+        _upgrade_to_head()
+    finally:
+        for name, lg in logging.root.manager.loggerDict.items():
+            if isinstance(lg, logging.Logger):
+                lg.disabled = loggers_before.get(name, False)
+        logging.root.setLevel(root_level_before)
+
+
+def _upgrade_to_head():
+    """Bring the shared verify database back to Alembic `head` (the migration-test teardown)."""
     try:
         from pathlib import Path
 
