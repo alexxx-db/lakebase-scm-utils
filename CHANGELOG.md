@@ -2,6 +2,26 @@
 
 All notable changes to `@databricks-solutions/lakebase-scm-utils` are documented here.
 
+## 0.3.26 - 2026-12-29
+
+### Fixed
+
+- **No test silences the app's loggers, whatever its markers or the project's `env.py`.** 0.3.25 restored
+  the loggers only around `@pytest.mark.migration` tests, but a test can run Alembic in-process unmarked (it
+  upgrades to head first), and an existing project's `env.py` still passes the default
+  `disable_existing_loggers=True`. The kit-owned conftest now makes every `fileConfig` in the test run keep
+  the existing loggers, replacing the teardown restore.
+- **Python bytecode from the template tests is never packed or tracked** (`package.json` files excludes
+  `**/__pycache__` and `**/*.pyc`; `.gitignore` ignores them).
+
+### Changed
+
+- Comments, a scaffolded template comment and test fixtures no longer name a sample project.
+
+### Upgrade notes
+
+- The conftest is kit-owned: Consort refreshes it into existing projects when it repoints to this version.
+
 ## 0.3.25 - 2026-12-28
 
 Found running Consort's parallel sprint live (Action Tracker, several features at once): a test that
