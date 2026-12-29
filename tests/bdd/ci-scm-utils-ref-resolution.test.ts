@@ -74,7 +74,11 @@ describe.each(["pr.yml", "merge.yml"] as const)(
         'SPEC="@databricks-solutions/lakebase-scm-utils@${SCM_UTILS_REF#v}"',
       );
       expect(yaml).toContain('npm view "${SPEC}" dist.tarball');
-      expect(yaml).toContain('curl -fsSI --max-time 15 "$TARBALL_URL"');
+      // The probe is a ranged GET, never a HEAD (`curl -I`): the corporate npm proxy answers HEAD
+      // with 405 while serving GET, so a HEAD probe always fell back to the GitHub tag tarball,
+      // which carries no built dist, and every CI run behind the proxy failed at its first step.
+      expect(yaml).toContain('curl -fsS --max-time 15 -r 0-0 -o /dev/null "$TARBALL_URL"');
+      expect(yaml).not.toMatch(/curl -fsSI/);
       expect(yaml).toContain(
         'SPEC="github:databricks-solutions/lakebase-scm-utils#${SCM_UTILS_REF}"',
       );

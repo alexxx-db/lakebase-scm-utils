@@ -202,7 +202,8 @@ describe("preparePr happy path", () => {
     expect(result.prCreated).toBe(true);
     // git push was invoked.
     const pushCall = mockExec.mock.calls.find((c) =>
-      String(c[0]).includes("git push -u"),
+      // Lease-guarded: the feature-complete rebase rewrites the branch onto its parent.
+      String(c[0]).includes("git push --force-with-lease -u"),
     );
     expect(pushCall).toBeDefined();
     expect(String(pushCall![0])).toContain("'feature/x'");

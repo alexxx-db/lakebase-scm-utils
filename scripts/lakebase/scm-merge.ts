@@ -24,7 +24,7 @@ import { exec } from "../util/exec.js";
 import { getCurrentBranch } from "../git/inspect.js";
 import { pushCurrentBranchForPr } from "../git/sync.js";
 import { resolveGitBase } from "./scm-git-base.js";
-import { detectWorkflowDrift, updateWorkflows } from "./workflow-drift.js";
+import { commitDriftedWorkflowRefresh } from "./workflow-drift.js";
 
 /**
  * Fast-forward the local tier ref to origin/<tier> after a remote merge, WITHOUT
@@ -57,6 +57,7 @@ export async function reconcileTierToOrigin(args: { cwd: string; tier: string })
 import {
   readWorkflowState,
   writeWorkflowState,
+  promotionSchemaPending,
   type ScmWorkflowState,
 } from "./scm-workflow-state.js";
 
@@ -331,28 +332,13 @@ export async function reconcilePromoteRunState(
 export async function defaultRefreshPromoteWorkflows(
   projectDir: string,
 ): Promise<{ refreshed: boolean; detail?: string }> {
-  const drift = detectWorkflowDrift({ projectDir });
-  // Only self-heal a stale EXISTING workflow (drifted). A project with no
-  // scaffolded workflows at all (all "missing") is not the stale-apply case, so
-  // the promote never scaffolds files it doesn't own.
-  const touched = drift.files.filter((f) => f.status === "drifted").map((f) => f.name);
-  if (touched.length === 0) return { refreshed: false };
-  const result = updateWorkflows({ projectDir });
-  if (!result.changed) return { refreshed: false };
-  await exec(`git add ${shellEscape(".github/workflows")}`, { cwd: projectDir, timeout: 10_000 });
-  const staged = await exec("git diff --cached --name-only -- .github/workflows", {
-    cwd: projectDir,
-    timeout: 10_000,
-  });
-  if (!staged.trim()) return { refreshed: false };
-  await exec(
-    `git commit -m ${shellEscape(
-      "chore(ci): refresh scaffolded workflows to pinned substrate (promote uses apply-tier)",
-    )} -- .github/workflows`,
-    { cwd: projectDir, timeout: 15_000 },
+  const r = await commitDriftedWorkflowRefresh(
+    projectDir,
+    "chore(ci): refresh scaffolded workflows to pinned substrate (promote uses apply-tier)",
   );
+  if (!r.refreshed) return { refreshed: false };
   await pushCurrentBranchForPr({ cwd: projectDir });
-  return { refreshed: true, detail: `refreshed + pushed ${touched.join(", ") || "workflow(s)"} onto the PR head` };
+  return { refreshed: true, detail: `refreshed + pushed ${r.touched.join(", ") || "workflow(s)"} onto the PR head` };
 }
 
 export async function mergeFeature(args: MergeArgs): Promise<MergeResult> {
@@ -759,4 +745,39 @@ export function extractPullNumber(prUrl: string): number | undefined {
 
 function shellEscape(s: string): string {
   return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+
+/**
+ * Complete a HALF-DONE promotion: from state `merged` with no `migrate_completed_at`, apply the parent
+ * tier's migrations (the same verified apply the merge's local fallback uses) and record
+ * `migrate_completed_at`. `mergeFeature` refuses a `merged` state (its predecessor is `ci-green`), so
+ * without this a feature whose downstream migrate failed could only be skipped as "shipped" with an
+ * empty parent schema. Idempotent: an already-confirmed promotion is a no-op. Throws `migrate-failed`
+ * when the apply does not verify the parent at head (never reports a sync it did not prove).
+ */
+export async function resumePromotionMigrate(args: {
+  projectDir: string;
+  applyParentMigrations: () => Promise<{ ok: boolean; detail?: string }>;
+  now?: () => Date;
+}): Promise<{ resumed: boolean; detail?: string }> {
+  const current = readWorkflowState(args.projectDir);
+  if (!current) throw new ScmMergeError("No SCM workflow state.", "no-state-file");
+  if (current.state !== "merged") {
+    throw new ScmMergeError(
+      `resume-migrate needs state "merged" (a merged promotion whose schema did not confirm); got "${current.state}".`,
+      "bad-precondition",
+    );
+  }
+  if (!promotionSchemaPending(current)) return { resumed: false, detail: "parent schema already confirmed" };
+  const r = await args.applyParentMigrations();
+  if (!r.ok) {
+    throw new ScmMergeError(
+      `Could not apply the parent tier's migrations for the merged promotion: ${r.detail ?? "unknown error"}. ` +
+        `git is merged but the parent schema is NOT applied (a partial promotion).`,
+      "migrate-failed",
+    );
+  }
+  writeWorkflowState(args.projectDir, { ...current, migrate_completed_at: (args.now ?? (() => new Date()))().toISOString() });
+  return { resumed: true, detail: r.detail };
 }

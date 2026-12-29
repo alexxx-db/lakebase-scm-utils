@@ -2,6 +2,155 @@
 
 All notable changes to `@databricks-solutions/lakebase-scm-utils` are documented here.
 
+## 0.3.26 - 2026-12-29
+
+### Fixed
+
+- **No test silences the app's loggers, whatever its markers or the project's `env.py`.** 0.3.25 restored
+  the loggers only around `@pytest.mark.migration` tests, but a test can run Alembic in-process unmarked (it
+  upgrades to head first), and an existing project's `env.py` still passes the default
+  `disable_existing_loggers=True`. The kit-owned conftest now makes every `fileConfig` in the test run keep
+  the existing loggers, replacing the teardown restore.
+- **Python bytecode from the template tests is never packed or tracked** (`package.json` files excludes
+  `**/__pycache__` and `**/*.pyc`; `.gitignore` ignores them).
+
+### Changed
+
+- Comments, a scaffolded template comment and test fixtures no longer name a sample project.
+
+### Upgrade notes
+
+- The conftest is kit-owned: Consort refreshes it into existing projects when it repoints to this version.
+
+## 0.3.25 - 2026-12-28
+
+Found running Consort's parallel sprint live (Action Tracker, several features at once): a test that
+asserts on a log record failed the feature deploy-verify whenever it ran after a migration test.
+
+### Fixed
+
+- **A migration test leaves logging as it found it.** The scaffold's `alembic/env.py` called
+  `fileConfig(alembic.ini)`, whose default `disable_existing_loggers=True` switches off every logger that
+  already exists (the app's and the test client's). Migration tests and the conftest's restore-to-head
+  teardown run Alembic in-process, so a later log assertion failed depending on test order and passed
+  alone. `env.py` now keeps existing loggers, and the migration-test teardown restores each logger's
+  disabled flag and the root level it found.
+
+### Upgrade notes
+
+- The conftest is kit-owned: Consort refreshes it into existing projects, which covers a project whose
+  `env.py` predates this fix. `env.py` itself is project code and changes only for new scaffolds.
+
+## 0.3.24 - 2026-12-28
+
+Follows Consort's removal of its legacy `sftdd` / `tdd` names.
+
+### Changed
+
+- **`scripts/lk` routes `consort-*` to the Consort kit.** The kit's `consort-*` bins go to the kit up front;
+  its `lakebase-*` bins (`lakebase-resolve-consort-dir`, `lakebase-adopt-consort`) still reach it through the
+  substrate-to-kit fallback.
+
+### Removed
+
+- **The legacy `lakebase-sftdd-*` / `lakebase-tdd-*` routing and its deprecation notice.** The kit removed
+  those aliases, so `lk` treats a legacy name like any other unknown bin (exit 2, `unknown bin`). A pre-rename
+  `.sftdd/` or `.tdd/` directory still marks a project as using the kit (the kit migrates it).
+
+### Upgrade notes
+
+- A project's `scripts/lk` is its scaffolded copy; it picks this up when the kit refreshes the project's kit
+  files. An older `lk` still runs every current `consort-*` / `lakebase-*` name.
+
+## 0.3.23 - 2026-12-26
+
+Fixes found running Consort's parallel lanes (features built at once, each rebased onto the parent tier the
+earlier ones moved) live on Claude Code and Copilot CLI.
+
+### Fixed
+
+- **A merge or rebase never carries the HIL transcript back onto a branch.** `.consort/correspondence.jsonl`
+  is the kit's never-tracked run state. It moved from `UNION_MERGE_PATHS` to the new
+  `UNTRACKED_RUN_STATE_PATHS`: a conflict on it (a feature branch that still tracks it, merged or squash-rebased
+  onto a tier that stopped tracking it) keeps both sides' lines on disk, removes it from the index and adds
+  its ignore line. Before, the union rule re-tracked it, so a feature's PR put it back onto the tier and the
+  main checkout could no longer fast-forward.
+- **The scaffold ignores the kit's per-working-tree state.** `.gitignore.base` now ignores the lane mirrors
+  (`.consort/lanes/`), the lane record (`.consort/parallel/`), the HIL transcript
+  (`.consort/correspondence.jsonl`) and a dev scaffold's local kit dirs (`.lakebase/kit-local-dir`,
+  `.lakebase/scm-utils-local-dir`). A lane's accept commit had swept its mirrored timeline into a merged PR.
+
+### Changed
+
+- **Every GitHub REST request pins API version `2026-03-10`** through one client (`scripts/github/client.ts`,
+  `githubClient`), used by the PR, repo, runner and secrets calls. A request without the header ran under
+  2022-11-28, whose support ends 2028-03-10, and Octokit warned on each call.
+
+### Upgrade notes
+
+- Projects scaffolded before this version keep their `.gitignore`; Consort's main-checkout sync and its
+  integrate step stop tracking the run state on existing projects.
+
+## 0.3.22 - 2026-12-22
+
+Fixes found by running Consort's parallel sprint (several features built concurrently, each rebased onto the
+parent tier the earlier ones moved) end to end on a real project.
+
+### Fixed
+
+- **Rebase-and-revise no longer leaves conflict markers in kit drive state.** When a feature is squash-rebased
+  onto a parent tier that moved on, Consort's own run-state files are resolved by rule instead of being left
+  for the agents:
+  - `.consort/workflow-state.json` keeps the **feature's** copy (it is the lane's drive-phase pointer), joining
+    `.consort/deploy/local.pid` and `serve-registry.json`.
+  - `.consort/smells.json` merges as **JSON** (`mergeSmellsLogs`): the union of both sides' `detected` records
+    (keyed by smell + story + detection time, the feature's copy winning a shared record) and the per-story
+    revise-lap counts at their maximum. A line-level union would corrupt it.
+  - `resolveKitConflicts(cwd, featureSide)` now names which merge side is the feature: `"ours"` when the parent
+    is merged into the feature branch (PR-time sync), `"theirs"` for the squash rebase (where HEAD is the
+    parent). Previously the "keep the feature's copy" rule used `ours` in both cases, so under the squash rebase
+    it silently kept the **parent's** copy.
+
+  Impact: before this, both files were left with `<<<<<<<` markers and the drive's next read of its own state
+  aborted (`Expected property name ... in JSON`) right after the rebase, so a feature that conflicted with a
+  sibling could never reach its deploy. Real code conflicts are still returned for the Navigator to assess and
+  the Driver to resolve, as before.
+
+- **Creating a long-running tier retries transient git network failures.** `withNetworkRetry` /
+  `isTransientNetworkError` retry the tier's `git fetch`, `git pull --ff-only` and `git push -u` (4 attempts,
+  with backoff) on a TLS/connection timeout, connection reset, DNS failure, early EOF or HTTP 5xx. The Lakebase
+  branch already exists by then, so one SSL timeout no longer leaves the project with a Lakebase tier but no git
+  tier. Non-network failures (authentication, a rejected push) still fail immediately.
+
+- **The "unpublished substrate ref" warning checks npm, not git tags.** `createProject` warns when the
+  `.lakebase/scm-utils-ref` it writes is not a published version. Since 0.3.20 the built `dist/` ships only in
+  the npm tarball, so CI installs the substrate from npm and a git tag alone cannot serve it. The check now runs
+  `npm view @databricks-solutions/lakebase-scm-utils@<version> version` (E404 means unpublished; an
+  undecidable result, such as no network, stays silent).
+
+### Other
+
+- `package-lock.json`'s own version had been left at 0.3.20; it now matches `package.json`.
+- New tests: the conflicted-JSON rebase (feature vs parent edits to `workflow-state.json` and `smells.json`),
+  the transient-vs-permanent retry classification and backoff, and the npm-registry published check.
+
+### Upgrading
+
+No API break and no consumer action required. `resolveKitConflicts`'s new `featureSide` parameter defaults to
+`"ours"`, so existing callers keep their behavior. Consort's parallel sprint (`consort-drive --sprint <s>
+--parallel`) needs this release for a feature whose rebase onto its parent tier conflicts with a sibling.
+
+## 0.3.21 - 2026-12-18
+
+- **Parent sync for rebase-and-revise (`parent-sync.ts`).** A feature branch whose parent tier moved on is squash-rebased onto `origin/<parent>` with a backup ref (`refs/consort/pre-integrate/<branch>`). Kit-owned files resolve by rule (union for `.consort/correspondence.jsonl` and `.consort/design/ia.md`, ours for `.consort/deploy/local.pid` and `serve-registry.json`), and the feature's alembic migrations are re-pointed onto the parent's head (`rectifyMigrationChain`, with a merge-heads fallback). `scm-prepare-pr` syncs with the parent before the push (error code `parent-conflict`) and pushes with `--force-with-lease`; `scm-wait-ci` runs one parent sync on a conflicting PR before reporting `pr-conflicting`.
+- **Half-done promotions are visible and resumable.** `promotionSchemaPending` names a promotion whose git merge landed but whose parent-tier schema never confirmed; `lakebase-scm-merge --resume-migrate` applies the parent's migrations and records `migrate_completed_at`, and claiming a new feature refuses until it completes.
+- **Feature-scoped verify.** `run-tests.sh` honors `SFTDD_SCOPE_FILES` to run only the listed Python / Vitest / Playwright test files.
+- **Faster per-test table snapshots.** The Python `conftest.py` caches the owner index per session and snapshots all tables in one query (refreshed on a `@migration` test or an error).
+- **Workflow refresh at PR open.** `commitDriftedWorkflowRefresh` is the one drifted-workflow refresh both `scm-prepare-pr` and the promote merge use, so a PR's CI runs the current workflows.
+- **Unpublished substrate ref warning.** `createProject` warns when the `.lakebase/scm-utils-ref` it writes is not a published tag, since CI could not install it.
+- **Park/abandon ignore runtime churn.** The dirty-tree guard counts only tracked, non-runtime changes (same `RUNTIME_ARTIFACT_IGNORE` set as prepare-pr).
+- **Scaffold templates.** Real-backend Vitest component tests get 20s test / 30s hook timeouts; the npm-proxy probe in the CI workflows uses a ranged GET; `.gitignore` ignores `.consort/deploy/local.pid` and `.consort/deploy/serve-registry.json`; post-checkout, install-hook, flyway-migrate, `consort_capture.py` and `database.py` fixes.
+
 ## 0.3.20 - 2026-12-10
 
 - **`dist/` is no longer committed to git.** It is built at publish and shipped in the npm tarball (the release artifact). Consumers resolve a version-tag pin from the registry; dev points `LAKEBASE_SCM_UTILS_DIR` at a built checkout. No consumer-facing behavior change.

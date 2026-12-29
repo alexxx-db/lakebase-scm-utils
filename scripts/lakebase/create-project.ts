@@ -7,6 +7,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { execFileSync } from "node:child_process";
 import { writeEnvFile } from "./env-file.js";
 import { verifyProject, verifyHooks, verifyWorkflows } from "./project-verify.js";
 import { createRepo, getRepoFullName, getCurrentUser, deleteRepo } from "../github/repo.js";
@@ -580,6 +581,16 @@ export async function createProject(
       } catch (err) {
         warnings.push(`Substrate ref pin failed (advisory): ${err instanceof Error ? err.message : String(err)}.`);
       }
+      // CI installs the substrate FROM this ref, so an UNPUBLISHED version (a scaffold run from a
+      // local dev checkout, whose package.json carries the next, unreleased version) makes every
+      // PR's CI fail at its first substrate step. Say so now, not at the first PR.
+      if (substrateRefPublished(scmRef) === false) {
+        warnings.push(
+          `Substrate ref ${scmRef} (written to .lakebase/scm-utils-ref) is not published to the npm registry, ` +
+            `so this project's CI cannot install the substrate and every PR fails at its first substrate step. ` +
+            `npm-publish ${scmRef}, or re-scaffold with LAKEBASE_SCM_UTILS_REF=<a published tag> (or edit .lakebase/scm-utils-ref and commit).`,
+        );
+      }
     }
   }
 
@@ -786,3 +797,28 @@ export async function createProject(
 
 // Re-exports for callers that only need ported leaves.
 export { writeEnvFile, verifyHooks, verifyWorkflows, verifyProject };
+
+/** The package CI installs the substrate from (the npm REGISTRY tarball, which ships the built dist/;
+ *  a git tag carries no dist/, so a tag alone cannot serve CI). */
+const SUBSTRATE_PACKAGE = "@databricks-solutions/lakebase-scm-utils";
+
+/**
+ * Whether a VERSION-TAG substrate ref (`vX.Y.Z`) is published on the npm registry CI installs from:
+ * true / false, or undefined when it cannot be decided (a branch or SHA ref, which is never a release;
+ * no network; npm missing) so the caller only warns on a definite miss (an E404). `npmView` is
+ * injectable for tests; it returns `npm view <spec> version` stdout or throws with npm's stderr.
+ */
+export function substrateRefPublished(
+  ref: string,
+  npmView: (spec: string) => string = (spec) =>
+    execFileSync("npm", ["view", spec, "version"], { encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] }),
+): boolean | undefined {
+  const m = /^v(\d+\.\d+\.\d+.*)$/.exec(ref);
+  if (!m) return undefined;
+  try {
+    return npmView(`${SUBSTRATE_PACKAGE}@${m[1]}`).trim() === m[1];
+  } catch (err) {
+    const detail = `${err instanceof Error ? err.message : String(err)} ${(err as { stderr?: unknown })?.stderr ?? ""}`;
+    return /E404|is not in this registry|No match found/i.test(detail) ? false : undefined;
+  }
+}

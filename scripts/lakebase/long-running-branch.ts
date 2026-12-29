@@ -81,13 +81,15 @@ export async function createLongRunningBranch(
     host: args.databricksHost,
   });
 
-  // Git side: build the new tier off `forkFromBranch` on the remote.
+  // Git side: build the new tier off `forkFromBranch` on the remote. The remote steps retry a
+  // TRANSIENT network failure (the Lakebase branch above already exists, so the cut must not fail
+  // and leave the project prod-only over one SSL timeout).
   const opts = { cwd: args.workTreeDir, stdio: "pipe" as const };
-  cp.execSync(`git fetch origin ${args.forkFromBranch}`, opts);
+  await withNetworkRetry(() => cp.execSync(`git fetch origin ${args.forkFromBranch}`, opts));
   cp.execSync(`git checkout ${args.forkFromBranch}`, opts);
-  cp.execSync(`git pull --ff-only origin ${args.forkFromBranch}`, opts);
+  await withNetworkRetry(() => cp.execSync(`git pull --ff-only origin ${args.forkFromBranch}`, opts));
   cp.execSync(`git branch -f ${args.name} ${args.forkFromBranch}`, opts);
-  cp.execSync(`git push -u origin ${args.name}`, opts);
+  await withNetworkRetry(() => cp.execSync(`git push -u origin ${args.name}`, opts));
   // Leave the local working tree on the new tier so the caller's
   // subsequent operations pick up the right parent.
   cp.execSync(`git checkout ${args.name}`, opts);
@@ -97,4 +99,30 @@ export async function createLongRunningBranch(
     gitBranch: args.name,
     lakebase: created,
   };
+}
+
+/** A git remote failure that a retry can clear: TLS/connection timeouts, resets, DNS, early EOF, 5xx. */
+export function isTransientNetworkError(err: unknown): boolean {
+  const text = `${err instanceof Error ? err.message : String(err)} ${String((err as { stderr?: unknown })?.stderr ?? "")}`;
+  return /SSL connection timeout|Connection timed out|Operation timed out|Connection reset|Could not resolve host|early EOF|unexpected disconnect|The requested URL returned error: 5\d\d|Failed to connect to/i.test(
+    text,
+  );
+}
+
+/** Run a git remote step, retrying a TRANSIENT network failure (bounded, with backoff). A non-network
+ *  failure (auth, a rejected push) throws at once. `sleep` is injectable for tests. */
+export async function withNetworkRetry<T>(
+  step: () => T,
+  opts: { attempts?: number; baseDelayMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<T> {
+  const attempts = opts.attempts ?? 4;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let i = 1; ; i++) {
+    try {
+      return step();
+    } catch (err) {
+      if (i >= attempts || !isTransientNetworkError(err)) throw err;
+      await sleep((opts.baseDelayMs ?? 2000) * i);
+    }
+  }
 }

@@ -6,6 +6,7 @@ import { isCliEntry } from "../util/cli-entry.js";
 import {
   ScmMergeError,
   mergeFeature,
+  resumePromotionMigrate,
   type MergeResult,
 } from "./scm-merge.js";
 import { readWorkflowState } from "./scm-workflow-state.js";
@@ -36,6 +37,7 @@ interface ParsedArgs {
   migrateTimeoutNonfatal?: boolean;
   noVerifyMigrateAuth?: boolean;
   noLocalMigrateFallback?: boolean;
+  resumeMigrate?: boolean;
   database?: string;
   json?: boolean;
   pretty?: boolean;
@@ -81,6 +83,9 @@ function parseArgs(argv: string[]): ParsedArgs {
       case "--no-local-migrate-fallback":
         out.noLocalMigrateFallback = true;
         break;
+      case "--resume-migrate":
+        out.resumeMigrate = true;
+        break;
       case "--database":
         out.database = argv[++i];
         break;
@@ -110,6 +115,8 @@ Usage:
 
 Flags:
   --project-dir <dir>     Project root (default: cwd)
+  --resume-migrate        Complete a HALF-DONE promotion: state merged with no confirmed
+                          parent schema -> apply + verify the parent tier's migrations
   --instance <id>         Lakebase project id (default: from state)
   --switch-to <branch>    Branch to checkout after merge (default: parent_branch)
   --method <merge|squash|rebase>
@@ -243,30 +250,41 @@ export async function runScmMergeCli(argv: string[]): Promise<number> {
           }
         }
       : undefined;
-  const localMigrateFallback =
-    waitMigrate && !args.noLocalMigrateFallback
-      ? async (): Promise<{ ok: boolean; detail?: string }> => {
-          const st = readWorkflowState(projectDir);
-          const inst = args.instance ?? st?.project_id;
-          const parent = st?.parent_branch;
-          if (!inst || !parent) {
-            return { ok: false, detail: "workflow state is missing project_id / parent_branch" };
-          }
-          // Apply to the parent tier AND verify it is actually at head before
-          // reporting success (Finding 25). A bare apply exit code is not proof:
-          // it can no-op against the wrong branch or partially apply. When the
-          // target is not verified at head, this returns ok=false with a
-          // `migrate-unconfirmed` detail, so mergeFeature BLOCKS completion
-          // (throws migrate-failed / migrate-timeout) rather than printing a
-          // false "git and Lakebase schema are in sync".
-          return applyAndVerifyTierMigration({
-            instance: inst,
-            branch: parent,
-            projectDir,
-            database: resolvePromoteDatabase(args.database, projectDir),
-          });
-        }
-      : undefined;
+  // Apply the parent tier's migrations and VERIFY it is at head (Finding 25): a bare apply exit code
+  // is not proof (it can no-op against the wrong branch or partially apply), so an unverified target
+  // returns ok=false with a `migrate-unconfirmed` detail and the caller BLOCKS completion rather than
+  // printing a false "git and Lakebase schema are in sync". The ONE tier-migrate both the merge's
+  // local fallback and `--resume-migrate` use.
+  const applyParentMigrations = async (): Promise<{ ok: boolean; detail?: string }> => {
+    const st = readWorkflowState(projectDir);
+    const inst = args.instance ?? st?.project_id;
+    const parent = st?.parent_branch;
+    if (!inst || !parent) {
+      return { ok: false, detail: "workflow state is missing project_id / parent_branch" };
+    }
+    return applyAndVerifyTierMigration({
+      instance: inst,
+      branch: parent,
+      projectDir,
+      database: resolvePromoteDatabase(args.database, projectDir),
+    });
+  };
+  if (args.resumeMigrate) {
+    // Complete a HALF-DONE promotion (git merged, parent schema never confirmed).
+    try {
+      const r = await resumePromotionMigrate({ projectDir, applyParentMigrations });
+      const msg = r.resumed
+        ? `lakebase-scm-merge: resumed the promotion's schema migration; the parent tier is at head${r.detail ? ` (${r.detail})` : ""}.`
+        : `lakebase-scm-merge: nothing to resume (${r.detail}).`;
+      process.stdout.write(args.json ? `${JSON.stringify({ ok: true, result: r })}\n` : `${msg}\n`);
+      return 0;
+    } catch (err) {
+      const e = err instanceof Error ? err : new Error(String(err));
+      process.stderr.write(`lakebase-scm-merge: ${e.message}\n`);
+      return exitCodeForError(e);
+    }
+  }
+  const localMigrateFallback = waitMigrate && !args.noLocalMigrateFallback ? applyParentMigrations : undefined;
   try {
     const result = await mergeFeature({
       projectDir,

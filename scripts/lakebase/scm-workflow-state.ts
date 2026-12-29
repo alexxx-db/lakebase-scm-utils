@@ -477,3 +477,11 @@ function orderForOutput(state: ScmWorkflowState): ScmWorkflowState {
   }
   return out as ScmWorkflowState;
 }
+
+/** True when a promotion is HALF-DONE: git merged the feature into its parent tier, but the parent's
+ *  schema migration never confirmed (no `migrate_completed_at`). That feature is NOT shipped: the
+ *  parent tier's database does not have its schema. The single definition both the merge resume and
+ *  the orchestrator's `merged` probe read. */
+export function promotionSchemaPending(state: { state?: string; migrate_completed_at?: string } | null | undefined): boolean {
+  return state?.state === "merged" && !state.migrate_completed_at;
+}

@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
 vi.mock("../../scripts/lakebase/branch-create.js", () => ({ createBranch: h.createBranch }));
 vi.mock("node:child_process", () => ({ execSync: h.execSync, default: { execSync: h.execSync } }));
 
-import { createLongRunningBranch } from "../../scripts/lakebase/long-running-branch.js";
+import { createLongRunningBranch, withNetworkRetry, isTransientNetworkError } from "../../scripts/lakebase/long-running-branch.js";
 
 beforeEach(() => {
   h.createBranch.mockReset();
@@ -48,5 +48,48 @@ describe("createLongRunningBranch", () => {
     const cmds = h.execSync.mock.calls.map((c) => String(c[0])).join("\n");
     expect(cmds).toContain("git branch -f staging main");
     expect(cmds).toContain("git push -u origin staging");
+  });
+});
+
+describe("withNetworkRetry: a transient git remote failure does not abort the tier cut", () => {
+  // Seen live in a project create: `git fetch origin main` hit "SSL connection timeout" once and the
+  // staging cut failed, leaving a --tiers 2 project prod-only.
+  const sslTimeout = () => Object.assign(new Error("Command failed: git fetch origin main"), {
+    stderr: "fatal: unable to access 'https://github.com/o/r.git/': SSL connection timeout\n",
+  });
+  const noSleep = async () => {};
+
+  it("retries a transient failure and returns the step's result", async () => {
+    let calls = 0;
+    const r = await withNetworkRetry(() => {
+      calls++;
+      if (calls < 3) throw sslTimeout();
+      return "ok";
+    }, { sleep: noSleep });
+    expect(r).toBe("ok");
+    expect(calls).toBe(3);
+  });
+
+  it("throws a non-network failure at once (no retry)", async () => {
+    let calls = 0;
+    await expect(
+      withNetworkRetry(() => {
+        calls++;
+        throw new Error("! [rejected] staging -> staging (non-fast-forward)");
+      }, { sleep: noSleep }),
+    ).rejects.toThrow(/rejected/);
+    expect(calls).toBe(1);
+  });
+
+  it("gives up after the bounded attempts", async () => {
+    let calls = 0;
+    await expect(withNetworkRetry(() => { calls++; throw sslTimeout(); }, { sleep: noSleep, attempts: 3 })).rejects.toThrow();
+    expect(calls).toBe(3);
+  });
+
+  it("classifies the network signatures", () => {
+    expect(isTransientNetworkError(sslTimeout())).toBe(true);
+    expect(isTransientNetworkError(new Error("Could not resolve host: github.com"))).toBe(true);
+    expect(isTransientNetworkError(new Error("Authentication failed"))).toBe(false);
   });
 });

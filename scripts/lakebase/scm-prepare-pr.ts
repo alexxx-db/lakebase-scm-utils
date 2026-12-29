@@ -13,6 +13,8 @@ import { ensureCiSecretsFreshFromEnv, type CiFreshnessResult } from "../util/ci-
 import { resolveGitBase } from "./scm-git-base.js";
 import { createPullRequest, getPullRequest } from "../github/pr.js";
 import { RUNTIME_ARTIFACT_IGNORE } from "./constants.js";
+import { commitDriftedWorkflowRefresh } from "./workflow-drift.js";
+import { syncWithParent } from "./parent-sync.js";
 import {
   readWorkflowState,
   writeWorkflowState,
@@ -30,6 +32,7 @@ export class ScmPreparePrError extends Error {
       | "no-commits-ahead"
       | "no-github-remote"
       | "push-failed"
+      | "parent-conflict"
       | "pr-failed",
   ) {
     super(message);
@@ -152,11 +155,36 @@ export async function preparePr(
   let prCreated = false;
 
   if (!prUrl) {
+    // Refresh DRIFTED scaffolded workflows BEFORE the push that triggers the PR's CI. A feature branch
+    // inherits its parent's workflows at fork time, so a stale parent (e.g. one carrying an older
+    // substrate probe) made every PR's CI fail at its first step – and the merge-time refresh never got
+    // a chance, because it runs only after CI is green. The same one refresh the merge uses; it commits
+    // locally and the push below carries it. Best-effort: a refresh failure never blocks the PR.
+    try {
+      await commitDriftedWorkflowRefresh(args.projectDir, "chore(ci): refresh scaffolded workflows to the pinned substrate");
+    } catch {
+      /* best-effort: CI on the inherited workflows still runs and reports */
+    }
+    // Bring the parent tier in BEFORE the push. A sibling feature that merged first leaves this branch
+    // behind, and a CONFLICTING PR gets no CI at all; merging the parent here means the PR's CI verifies
+    // the integrated branch. Kit-owned .consort run state resolves by rule (parent-sync.ts); a real code
+    // conflict aborts the merge and fails here, naming the files.
+    const sync = await syncWithParent({ projectDir: args.projectDir, parent: gitBase, remote: args.remote ?? "origin" });
+    if (sync.kind === "conflict") {
+      throw new ScmPreparePrError(
+        `Branch "${current.branch}" conflicts with "${gitBase}" in: ${sync.files.join(", ")}. ` +
+          `Merge ${args.remote ?? "origin"}/${gitBase} into the branch, resolve those files, commit, and re-run prepare-pr.`,
+        "parent-conflict",
+      );
+    }
     // Push the branch up. -u so the upstream is tracked for future
     // workflows (gh pr checks, push/pull without branch arg).
     try {
       await exec(
-        `git push -u ${shellEscape(args.remote ?? "origin")} ${shellEscape(current.branch)}`,
+        // --force-with-lease: the feature-complete rebase-and-revise rewrites the feature branch onto its
+        // parent, so a previously pushed tip is no longer an ancestor. Lease-guarded (refuses if the remote
+        // moved since we last fetched it) and a plain push for a branch that was never pushed.
+        `git push --force-with-lease -u ${shellEscape(args.remote ?? "origin")} ${shellEscape(current.branch)}`,
         { cwd: args.projectDir, timeout: 60_000 },
       );
     } catch (err) {

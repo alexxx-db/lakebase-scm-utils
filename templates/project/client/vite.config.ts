@@ -37,6 +37,13 @@ export default defineConfig({
     // component tests hit the real `/api` service — never a mock (kit principle). The fetch shim in
     // tests/setup.ts routes relative `/api` to it. Torn down after. See vitest.globalSetup.ts.
     globalSetup: "./vitest.globalSetup.ts",
+    // Real-backend component tests create and read rows over `/api` against a Lakebase branch whose
+    // compute can be COLD (scale-to-zero, a freshly forked verify branch) or shared with the rest of the
+    // verify. Vitest's 5s default per-test timeout then times out a CORRECT test under that load ("Test
+    // timed out in 5000ms" on code whose full verify passed when replayed). Give each test and hook the
+    // headroom of a real network round-trip.
+    testTimeout: 20_000,
+    hookTimeout: 30_000,
     // Keep Vitest's own `default` reporter for humans, and add the Consort per-test reporter:
     // it appends each `@T<id>`-named test to `.consort/test-run.jsonl` as it finishes, so the
     // dashboard lights client tests live alongside the backend (pytest) and E2E (Playwright) ones.

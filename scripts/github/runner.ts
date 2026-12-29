@@ -3,6 +3,7 @@
 // resolveGitHubToken.
 
 import { Octokit, RequestError } from "octokit";
+import { githubClient } from "./client.js";
 import { resolveGitHubToken } from "./auth.js";
 import { parseOwnerRepo } from "../util/parse-owner-repo.js";
 
@@ -17,7 +18,7 @@ export class GitHubRunnerError extends Error {
 
 async function getOctokit(): Promise<Octokit> {
   const token = await resolveGitHubToken();
-  return new Octokit({ auth: token });
+  return githubClient(token);
 }
 
 function wrap(err: unknown, context: string): never {

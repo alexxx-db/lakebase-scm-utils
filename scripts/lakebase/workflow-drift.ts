@@ -20,6 +20,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { exec } from "../util/exec.js";
 
 export type WorkflowStatus = "unchanged" | "drifted" | "missing" | "extra";
 
@@ -612,4 +613,29 @@ export function updateWorkflows(
 
   const changed = files.some((f) => f.outcome !== "unchanged");
   return { files, changed };
+}
+
+/**
+ * Refresh DRIFTED scaffolded `.github/workflows/*.yml` to the running substrate's templates and COMMIT
+ * them (scoped to `.github/workflows`, so it never sweeps unrelated changes). Only an EXISTING drifted
+ * workflow is refreshed; a project with no scaffolded workflows is left alone. No-op when nothing drifted
+ * or nothing staged. Does NOT push: the caller's own push carries the commit (prepare-pr pushes the PR
+ * head; the merge pushes onto it). The ONE refresh both the PR open and the promote merge use, so a PR's
+ * CI runs the current workflows instead of ones inherited from a stale parent.
+ */
+export async function commitDriftedWorkflowRefresh(
+  projectDir: string,
+  message: string,
+): Promise<{ refreshed: boolean; touched: string[] }> {
+  const drift = detectWorkflowDrift({ projectDir });
+  const touched = drift.files.filter((f) => f.status === "drifted").map((f) => f.name);
+  if (touched.length === 0) return { refreshed: false, touched };
+  const result = updateWorkflows({ projectDir });
+  if (!result.changed) return { refreshed: false, touched };
+  const q = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
+  await exec(`git add ${q(".github/workflows")}`, { cwd: projectDir, timeout: 10_000 });
+  const staged = await exec("git diff --cached --name-only -- .github/workflows", { cwd: projectDir, timeout: 10_000 });
+  if (!staged.trim()) return { refreshed: false, touched };
+  await exec(`git commit -m ${q(message)} -- .github/workflows`, { cwd: projectDir, timeout: 15_000 });
+  return { refreshed: true, touched };
 }

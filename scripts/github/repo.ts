@@ -4,6 +4,7 @@
 // (scripts/github/auth.ts).
 
 import { Octokit, RequestError } from "octokit";
+import { githubClient } from "./client.js";
 import { resolveGitHubToken, GITHUB_SCOPES } from "./auth.js";
 import { parseOwnerRepo, formatOwnerRepo } from "../util/parse-owner-repo.js";
 
@@ -24,7 +25,7 @@ interface OctokitContext {
 
 async function newContext(): Promise<OctokitContext> {
   const token = await resolveGitHubToken();
-  return { octokit: new Octokit({ auth: token }) };
+  return { octokit: githubClient(token) };
 }
 
 function wrap(err: unknown, context: string): never {

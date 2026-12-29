@@ -1,10 +1,28 @@
 """Shared fixtures for tests against the real Lakebase database."""
 
+import logging
+import logging.config
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.database import SessionLocal  # .env already loaded by app.database
 from app.main import app
+
+
+# Alembic's env.py configures logging from alembic.ini on every in-process migration (a migration test, a
+# test that upgrades to head, the restore below). fileConfig's default, disable_existing_loggers=True, would
+# switch off every logger that already exists (the app's, the test client's) for the rest of the run, so a
+# later test asserting on a log record failed depending on test order. Every fileConfig in the test run keeps
+# the existing loggers, whatever the project's env.py passes.
+_file_config = logging.config.fileConfig
+
+
+def _file_config_keeping_loggers(fname, defaults=None, disable_existing_loggers=True, *args, **kwargs):
+    return _file_config(fname, defaults, False, *args, **kwargs)
+
+
+logging.config.fileConfig = _file_config_keeping_loggers
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -91,6 +109,11 @@ def _restore_migration_head_after_each_test(request):
     yield
     if request.node.get_closest_marker("migration") is None:
         return  # a non-migration test cannot have altered the schema (marker smell enforces it)
+    _upgrade_to_head()
+
+
+def _upgrade_to_head():
+    """Bring the shared verify database back to Alembic `head` (the migration-test teardown)."""
     try:
         from pathlib import Path
 
@@ -155,6 +178,35 @@ def _consort_emit_test_run(test_id, status, item):
         return None
 
 
+_CONSORT_OWNER_INDEX = {}  # consort_dir -> {test id: [(feature, story, ac, scenario_file)]}
+
+
+def _consort_owner_index(consort_dir):
+    """Every per-story test-list, read ONCE per session and indexed by test id. The test-lists do not
+    change during a pytest run, so re-globbing + re-parsing them for every test (twice: the agent-log
+    result and the table snapshot) was pure per-test overhead."""
+    import glob
+    import json
+    import os
+
+    key = os.path.realpath(str(consort_dir))
+    if key in _CONSORT_OWNER_INDEX:
+        return _CONSORT_OWNER_INDEX[key]
+
+    index = {}
+    for p in glob.glob(os.path.join(key, "features", "*", "stories", "*", "test-list-per-story.json")):
+        try:
+            with open(p, encoding="utf-8") as fh:
+                o = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        feat, story = o.get("feature_id"), o.get("story_id")
+        for it in o.get("items", []):
+            index.setdefault(it.get("id"), []).append((feat, story, it.get("ac_id") or "unknown", it.get("scenario_file")))
+    _CONSORT_OWNER_INDEX[key] = index
+    return index
+
+
 def _consort_test_owner(consort_dir, test_id, file_rel):
     """Resolve (feature_id, story_id, ac_id) for a test id from the per-story test-lists — a property
     of the TEST, read from the authoritative test-list, NEVER from which feature happens to be building
@@ -165,24 +217,13 @@ def _consort_test_owner(consort_dir, test_id, file_rel):
     test's rows with that feature and the dashboard would scope them out. ``next.json`` is deliberately
     NOT consulted. Mirrors consort-capture.ts resolveOwner. Scoped, best-effort."""
     try:
-        import glob
-        import json
         import os
         import re
 
         m = re.match(r"^(T\d+)", test_id or "")
         base = m.group(1) if m else test_id
-        owners = []  # (feature, story, ac, scenario_file)
-        for p in glob.glob(os.path.join(str(consort_dir), "features", "*", "stories", "*", "test-list-per-story.json")):
-            try:
-                with open(p, encoding="utf-8") as fh:
-                    o = json.load(fh)
-            except (OSError, ValueError):
-                continue
-            feat, story = o.get("feature_id"), o.get("story_id")
-            for it in o.get("items", []):
-                if it.get("id") in (test_id, base):
-                    owners.append((feat, story, it.get("ac_id") or "unknown", it.get("scenario_file")))
+        index = _consort_owner_index(consort_dir)
+        owners = index.get(test_id, []) + (index.get(base, []) if base != test_id else [])
         if not owners:
             return None
         if len(owners) == 1:
@@ -231,6 +272,9 @@ def _consort_record_test_result(out, test_id, status, file_rel, ts):
         pass
 
 
+_CONSORT_SNAPSHOT_TABLES = None  # public app tables for the per-test snapshot (session cache)
+
+
 def _consort_capture_tables(test_id, item, ts=None):
     """Append a per-test TABLE snapshot to ``.consort/table-snapshots.jsonl``, keyed by test id: the
     rows of each public app table AS THIS TEST LEFT THEM, captured on the CALL phase (before teardown
@@ -239,6 +283,7 @@ def _consort_capture_tables(test_id, item, ts=None):
     isolated ephemeral branch and drops/recreates the table, so its snapshot is flagged ``isolated``.
     Best-effort with a SCOPED except (DB errors + file I/O + JSON) — never a blanket catch, never
     breaks the suite."""
+    global _CONSORT_SNAPSHOT_TABLES
     try:
         import json
         import re
@@ -267,26 +312,50 @@ def _consort_capture_tables(test_id, item, ts=None):
         # playhead tick the test greens — not one event later. Fall back to now() when called standalone.
         ts = ts or datetime.now(timezone.utc).isoformat()
         lines = []
+        # ONE round trip per test: every table's capped rows + count in a single UNION ALL statement
+        # (json_agg server-side), over a table list cached for the session. Per table, a rows query +
+        # a count query + the catalog query ran ~13 remote round trips after EVERY test – the dominant
+        # between-test cost of a full suite against Lakebase. A @migration test may add/drop tables, so
+        # it refreshes the list; a stale list (a table gone) fails the statement, which refreshes the
+        # list and retries once.
         try:
             with engine.connect() as conn:
-                names = [
-                    r[0]
-                    for r in conn.execute(
-                        text(
-                            "select tablename from pg_tables where schemaname='public' "
-                            "and tablename <> 'alembic_version' order by 1"
-                        )
+                for attempt in (0, 1):
+                    if _CONSORT_SNAPSHOT_TABLES is None or isolated or attempt:
+                        _CONSORT_SNAPSHOT_TABLES = [
+                            r[0]
+                            for r in conn.execute(
+                                text(
+                                    "select tablename from pg_tables where schemaname='public' "
+                                    "and tablename <> 'alembic_version' order by 1"
+                                )
+                            )
+                            if ident.fullmatch(r[0])
+                        ]
+                    names = _CONSORT_SNAPSHOT_TABLES
+                    if not names:
+                        break
+                    stmt = " UNION ALL ".join(
+                        f"SELECT '{name}' AS t, "
+                        f"(SELECT coalesce(json_agg(s), '[]'::json) FROM (SELECT * FROM \"{name}\" ORDER BY 1 DESC LIMIT 50) s) AS rows, "
+                        f"(SELECT count(*) FROM \"{name}\") AS n"
+                        for name in names
                     )
-                ]
-                for name in names:
-                    if not ident.fullmatch(name):
+                    try:
+                        result = conn.execute(text(stmt)).all()
+                    except SQLAlchemyError:
+                        conn.rollback()
+                        if attempt:
+                            raise
                         continue
-                    rows = [dict(r) for r in conn.execute(text(f'SELECT * FROM "{name}" ORDER BY 1 DESC LIMIT 50')).mappings()]
-                    total = conn.execute(text(f'SELECT count(*) FROM "{name}"')).scalar()
-                    rec = {"ts": ts, "test_id": test_id, "file": rel, "table": name, "rows": rows, "row_count": total, "isolated": isolated}
-                    if owner:
-                        rec["feature_id"], rec["story_id"] = owner[0], owner[1]
-                    lines.append(json.dumps(rec, default=str))
+                    for name, rows, total in result:
+                        if isinstance(rows, str):
+                            rows = json.loads(rows)
+                        rec = {"ts": ts, "test_id": test_id, "file": rel, "table": name, "rows": rows, "row_count": total, "isolated": isolated}
+                        if owner:
+                            rec["feature_id"], rec["story_id"] = owner[0], owner[1]
+                        lines.append(json.dumps(rec, default=str))
+                    break
         except SQLAlchemyError:
             return  # branch unreachable / mid-migration — skip this snapshot, never fail the test
         if lines:

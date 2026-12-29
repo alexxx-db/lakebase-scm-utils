@@ -23,9 +23,15 @@ from sqlalchemy.orm import sessionmaker, DeclarativeBase
 from app import lakebase_credentials
 
 # Load .env from repo root so the connection metadata is available regardless of
-# how the process is started (uvicorn directly, pytest, etc.). override=False
-# means explicitly-set env vars (CI secrets, Docker --env) always win.
-load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+# how the process is started (uvicorn directly, pytest, alembic). override=True
+# means THIS project's .env is authoritative: its LAKEBASE_BRANCH_ID / LAKEBASE_HOST
+# win over any inherited/ambient value in the process environment. That isolation is
+# load-bearing for a parallel sprint – each feature lane is its own worktree with its
+# own .env, so a sibling lane's (or a parent shell's) exported branch must NOT leak in
+# and point this lane's app/tests/migrations at the wrong branch. Deploy/CI is
+# unaffected: .env is gitignored, so it is absent there and load_dotenv is a no-op
+# (the real env wins); where CI mints its own .env, that .env is the correct source.
+load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=True)
 
 DB_NAME = os.getenv("DB_NAME", "databricks_postgres")
 # Recycle pooled connections well under the Lakebase token lifetime (~1h) so a

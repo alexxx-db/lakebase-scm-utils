@@ -498,7 +498,10 @@ describe("base run-tests.sh: the full run does not collect tests/e2e", () => {
     // "Failed to spawn: playwright" BEFORE the enable-e2e-appended block runs
     // `playwright install chromium`. So the no-arg run must ignore tests/e2e.
     expect(script).toMatch(/if \[ "\$#" -eq 0 \]; then/);
-    expect(script).toMatch(/uv run --extra dev pytest --ignore=tests\/e2e/);
+    // The no-arg targets default to --ignore=tests/e2e (a feature-scoped story deploy replaces them with
+    // the feature's backend files, which never include tests/e2e; run-tests-feature-scope.test.ts runs it).
+    expect(script).toMatch(/pytest_targets="--ignore=tests\/e2e"/);
+    expect(script).toMatch(/uv run --extra dev pytest \$pytest_targets/);
     // An explicit path arg is still honored verbatim (the per-cycle layer runner).
     expect(script).toMatch(/uv run --extra dev pytest "\$@"/);
   });

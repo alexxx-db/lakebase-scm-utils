@@ -1,7 +1,7 @@
 // Barrel: Lakebase workflow scripts.
 //
 // The Consort-coupled project scaffolders (create-project, adopt-lakebase-project,
-// adopt-sftdd) and the Consort command updater (update-commands) live in the
+// adopt-consort) and the Consort command updater (update-commands) live in the
 // Consort kit, not this package, so they are not
 // re-exported here. The canonical owner files (env-file.ts, project-verify.ts)
 // still export writeEnvFile / verifyHooks / verifyWorkflows / verifyProject.
@@ -52,6 +52,7 @@ export * from "./scm-claim-feature.js";
 export * from "./scm-adopt-state.js";
 export * from "./scm-abandon-feature.js";
 export * from "./scm-prepare-pr.js";
+export * from "./parent-sync.js";
 export * from "./scm-wait-ci.js";
 export * from "./scm-merge.js";
 export * from "./scm-recover-orphans.js";

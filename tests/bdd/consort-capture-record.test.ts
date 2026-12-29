@@ -199,3 +199,28 @@ describe("python conftest: snapshot shares the green event's timestamp (visible 
     expect(body).toMatch(/ts\s*=\s*ts or datetime\.now\(timezone\.utc\)\.isoformat\(\)/);
   });
 });
+
+// app/consort_capture.py STORED capture: a parameterized UPDATE binds SUFFIXED params (`quantity_1`,
+// `sku_1`) that are the SET-delta + WHERE keys, NOT the row – recording them blanked the dashboard's
+// per-test table view (no column matched). The capture must filter bound params to REAL table columns:
+// an INSERT binds columns (kept), a parameterized UPDATE's params match none (dropped → records nothing,
+// and the dashboard shows the affected row from the whole-table snapshot instead). Verified against the
+// template source – the live SQLAlchemy events can't run in this suite.
+describe("python app/consort_capture.py: STORED write filtered to real table columns", () => {
+  const src = readFileSync(
+    join(__dirname, "..", "..", "templates", "project", "python", "app", "consort_capture.py"),
+    "utf8",
+  );
+
+  it("builds a table -> column-names map from the mapped metadata", () => {
+    expect(src).toContain("table_columns = {");
+    expect(src).toContain("base.metadata.tables.items()");
+  });
+
+  it("records a write only from params that name a real column (drops suffixed UPDATE bind params)", () => {
+    expect(src).toContain("if k in cols");
+    expect(src).toContain('_record(table, "write", row)');
+    // The old UNCONDITIONAL record of the raw bound-param dict must be gone.
+    expect(src).not.toContain('_record(table, "write", dict(p))');
+  });
+});

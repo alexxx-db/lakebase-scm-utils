@@ -32,6 +32,7 @@ import {
   readWorkflowState,
   writeWorkflowState,
   type ScmWorkflowState,
+  promotionSchemaPending,
 } from "./scm-workflow-state.js";
 
 export class ScmClaimError extends Error {
@@ -252,6 +253,19 @@ export async function claimFeatureBranch(
   if (!STATES_ALLOWING_CLAIM.includes(current.state)) {
     throw new ScmClaimError(
       `Cannot claim feature branch from state "${current.state}". Allowed predecessor states: ${STATES_ALLOWING_CLAIM.join(", ")}.`,
+      "bad-precondition",
+    );
+  }
+
+  // A HALF-DONE promotion (git merged, the parent tier's schema never confirmed) is NOT finished: the
+  // parent database lacks that feature's schema. Claiming a new feature would OVERWRITE the only record
+  // of the pending migration (one claim slot) and fork the new feature from a schema-less parent, so the
+  // gap becomes invisible. Refuse until the promotion completes.
+  if (promotionSchemaPending(current)) {
+    throw new ScmClaimError(
+      `Cannot claim ${branch}: the previous promotion of "${current.feature_id ?? current.branch}" merged in git but its ` +
+        `parent tier's schema migration never confirmed, so the parent database does not have its schema. ` +
+        `Complete it first: lakebase-scm-merge --resume-migrate`,
       "bad-precondition",
     );
   }

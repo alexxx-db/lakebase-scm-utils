@@ -7,6 +7,8 @@
 // failed checks without advancing state (the user can re-push fixes
 // and re-run the bin).
 
+import { exec } from "../util/exec.js";
+import { syncWithParent, type ParentSyncOutcome } from "./parent-sync.js";
 import { getPullRequest, type PullRequestInfo } from "../github/pr.js";
 import { getOwnerRepo } from "../git/remote.js";
 import { pollUntil } from "../util/poll-until.js";
@@ -65,6 +67,10 @@ export interface WaitCiArgs {
    * the substrate's delay util.
    */
   sleep?: (ms: number) => Promise<void>;
+  /** Inject for tests: bring the base branch into the feature branch (default syncWithParent). */
+  syncParent?: (a: { projectDir: string; parent: string }) => Promise<ParentSyncOutcome>;
+  /** Inject for tests: push the feature branch (default `git push origin <branch>`). */
+  pushBranch?: (a: { projectDir: string; branch: string }) => Promise<void>;
 }
 
 export interface WaitCiResult {
@@ -125,8 +131,18 @@ export async function waitForCi(args: WaitCiArgs): Promise<WaitCiResult> {
   // Track the loop start + whether any check ever LEFT the QUEUED state. A run that started and then
   // hangs is a genuine CI stall (let it ride to the timeout); a run that NEVER starts is a missing
   // runner (fail fast). everStarted latches true so a later transient re-query can't un-set it.
-  const startedAt = now().getTime();
+  let startedAt = now().getTime();
   let everStarted = false;
+  // One-shot parent sync for a CONFLICTING PR (a sibling feature merged first): merge the base in,
+  // push (the synchronize event dispatches CI), then keep waiting on the new run.
+  let synced = false;
+  let syncError: string | undefined;
+  const syncParent = args.syncParent ?? ((a: { projectDir: string; parent: string }) => syncWithParent(a));
+  const pushBranch =
+    args.pushBranch ??
+    (async (a: { projectDir: string; branch: string }) => {
+      await exec(`git push origin ${a.branch}`, { cwd: a.projectDir, timeout: 60_000 });
+    });
 
   // The probe encodes the three terminal outcomes: success (done +
   // value), pending (done: false), and the two throw-cases (PR
@@ -155,9 +171,33 @@ export async function waitForCi(args: WaitCiArgs): Promise<WaitCiResult> {
       // on a `pending` that can never advance. Guard on `mergeableState==="dirty"` AND no
       // checks yet, so a transient null/unknown while GitHub computes mergeability doesn't
       // false-trip, and a PR that already has runs is judged by ciStatus as before.
+      if (lastPr.mergeableState === "dirty" && lastPr.checks.length === 0 && !synced) {
+        synced = true;
+        // A sync that cannot run (no local checkout, fetch failed) falls through to the plain
+        // pr-conflicting error below, with the reason, rather than masking it.
+        let sync: ParentSyncOutcome | undefined;
+        try {
+          sync = await syncParent({ projectDir: args.projectDir, parent: lastPr.baseBranch });
+        } catch (e) {
+          syncError = e instanceof Error ? e.message.split("\n")[0] : String(e);
+        }
+        if (sync?.kind === "conflict") {
+          throw new ScmWaitCiError(
+            `PR ${lastPr.url} conflicts with ${lastPr.baseBranch} in: ${sync.files.join(", ")}. Merge origin/${lastPr.baseBranch} into ${headBranch}, resolve those files, commit, push, and re-run wait-ci.`,
+            "pr-conflicting",
+          );
+        }
+        if (sync?.kind === "merged") {
+          await pushBranch({ projectDir: args.projectDir, branch: headBranch });
+          startedAt = now().getTime(); // the runner-grace window restarts for the new run
+          everStarted = false;
+          return { done: false };
+        }
+      }
       if (lastPr.mergeableState === "dirty" && lastPr.checks.length === 0) {
         throw new ScmWaitCiError(
-          `PR ${lastPr.url} is CONFLICTING with ${lastPr.baseBranch} — GitHub will not dispatch CI (0 runs) until the conflict is resolved. Reconcile the branch and re-push; the synchronize event will trigger CI.`,
+          `PR ${lastPr.url} is CONFLICTING with ${lastPr.baseBranch} – GitHub will not dispatch CI (0 runs) until the conflict is resolved. Reconcile the branch and re-push; the synchronize event will trigger CI.` +
+            (syncError ? ` (automatic sync with ${lastPr.baseBranch} could not run: ${syncError})` : ""),
           "pr-conflicting",
         );
       }

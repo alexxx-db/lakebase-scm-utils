@@ -22,7 +22,9 @@ import app.models  # noqa: F401
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep the loggers that already exist: tests run Alembic in-process, and fileConfig's default
+    # (disable_existing_loggers=True) would silence the app's loggers for the rest of the test run.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 # resolved_url() is token-FREE (the app mints its Lakebase credential at

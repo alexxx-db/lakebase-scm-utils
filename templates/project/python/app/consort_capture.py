@@ -10,7 +10,12 @@ two SQLAlchemy events record the rows that request touched, keyed by the test id
                  (covers every `select(Model)` read path).
   * STORED     — the `after_cursor_execute` event fires for INSERT/UPDATE/DELETE; the written values
                  live in the statement's bound parameters (the app writes via `insert(...).returning()`
-                 executed as a statement, which `after_flush`/unit-of-work would NOT see).
+                 executed as a statement, which `after_flush`/unit-of-work would NOT see). Recorded only
+                 for params that NAME A REAL COLUMN: an INSERT binds the columns, but a parameterized
+                 UPDATE binds suffixed identifiers (`quantity_1`, `sku_1`) that are the SET-delta + WHERE
+                 keys, NOT the row – recording those produced blank cells in the dashboard (no column
+                 matched). Such a write records nothing here; the dashboard shows the affected row from
+                 the whole-table snapshot instead.
 
 Each touched row is appended to `.consort/test-interactions.jsonl` as
 `{ts, test_id, table, op: "read"|"write", row}`. Guarded by the PRESENCE of a `.consort/` dir (dev/
@@ -131,6 +136,14 @@ def install(app: Any, engine: Engine, base: type[DeclarativeBase]) -> None:
         except Exception:  # noqa: BLE001 — capture must never break a load
             pass
 
+    # table name -> its real column names, so a write records the ROW's columns, never a parameterized
+    # statement's bound-parameter names (a parameterized UPDATE binds `quantity_1`, `sku_1`, … – the
+    # SET delta + WHERE identifiers – which are NOT the row).
+    try:
+        table_columns = {name: {c.name for c in tbl.columns} for name, tbl in base.metadata.tables.items()}
+    except Exception:  # noqa: BLE001
+        table_columns = {}
+
     @event.listens_for(engine, "after_cursor_execute")
     def _consort_on_execute(_conn, _cursor, statement, parameters, _context, _executemany) -> None:  # STORED
         if _TEST_ID.get() is None or not statement or not _DML.match(statement):
@@ -138,9 +151,17 @@ def install(app: Any, engine: Engine, base: type[DeclarativeBase]) -> None:
         try:
             m = _TABLE.search(statement)
             table = m.group(1) if m else "?"
+            cols = table_columns.get(table)
             params_list = parameters if isinstance(parameters, (list, tuple)) else [parameters]
             for p in params_list:
-                if isinstance(p, dict) and p:
-                    _record(table, "write", dict(p))
+                if not isinstance(p, dict) or not p:
+                    continue
+                # Keep only bound params that name a real column (an INSERT's values). A parameterized
+                # UPDATE/DELETE whose params are suffixed identifiers yields an empty row -> skip it, so
+                # the log never carries a bind-param "row" the dashboard can't render. Unknown table
+                # (no column map) -> keep the old behavior rather than silently drop.
+                row = {k: v for k, v in p.items() if k in cols} if cols is not None else dict(p)
+                if row:
+                    _record(table, "write", row)
         except Exception:  # noqa: BLE001
             pass

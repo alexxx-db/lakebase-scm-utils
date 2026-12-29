@@ -96,6 +96,21 @@ describe("parkFeatureBranch", () => {
     });
   });
 
+  it("F-E: dirty-guard ignores runtime-artifact churn + untracked files (no spurious --force)", async () => {
+    seedClaim();
+    mockIsDirty.mockResolvedValue(false);
+    await park.parkFeatureBranch({ projectDir: tmpDir });
+    // Only a TRACKED, non-runtime source change can strand on a HEAD switch. The guard must scope
+    // out the drive's runtime dirs (RUNTIME_ARTIFACT_IGNORE: .consort/ etc.) and NOT count untracked
+    // files – otherwise a routine park between features refused on normal churn (finding F-E).
+    expect(mockIsDirty).toHaveBeenCalledWith(
+      expect.objectContaining({
+        untracked: false,
+        ignore: expect.arrayContaining([".consort/", ".lakebase/", ".tdd/", ".claude/agent-memory/"]),
+      }),
+    );
+  });
+
   it("NEVER deletes the paired branch (the whole point) + resets state, keeping the branch", async () => {
     seedClaim();
     const result = await park.parkFeatureBranch({ projectDir: tmpDir });

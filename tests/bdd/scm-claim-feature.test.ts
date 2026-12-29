@@ -367,6 +367,9 @@ describe("claimFeatureBranch happy path", () => {
       ci_run_url: "https://github.com/o/r/actions/runs/1",
       ci_green_at: "2026-05-01T02:00:00Z",
       merged_at: "2026-05-01T03:00:00Z",
+      // A COMPLETE promotion: the parent schema confirmed. (A merged state WITHOUT this is a half-done
+      // promotion, which the claim refuses; see scm-merge-resume-migrate.test.ts.)
+      migrate_completed_at: "2026-05-01T03:05:00Z",
     });
     const result = await scm.claimFeatureBranch({
       projectDir: tmpDir,

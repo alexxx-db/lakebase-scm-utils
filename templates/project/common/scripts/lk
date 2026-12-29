@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lk , run a substrate/SCM or SFTDD CLI fast, without the npx tax.
+# lk , run a substrate/SCM or Consort CLI fast, without the npx tax.
 #
 # `npx --package=<pkg>@<version> <bin>` re-resolves on EVERY call (~3.5s even
 # warm). This shim resolves a package ONCE per ref into a shared cache and runs
@@ -9,17 +9,15 @@
 #
 # Two packages back a scaffolded project, and lk routes each bin to its owner so
 # each runs from its OWN dist (no cross-package node_modules paths):
-#   lakebase-sftdd-* / lakebase-tdd-*  -> the SFTDD kit (its package name is
-#                                         project config: $LAKEBASE_KIT_PACKAGE
-#                                         or .lakebase/kit-package, written by the
-#                                         kit's scaffolder; the substrate names it nowhere)
-#   everything else                    -> the substrate (lakebase-scm-utils),
-#                                         falling back to the kit for kit bins
-#                                         that carry no sftdd-/tdd- prefix
-#                                         (e.g. lakebase-resolve-sftdd-dir).
+#   consort-*        -> the Consort kit (its package name is project config:
+#                       $LAKEBASE_KIT_PACKAGE or .lakebase/kit-package, written by
+#                       the kit's scaffolder; the substrate names it nowhere)
+#   everything else  -> the substrate (lakebase-scm-utils), falling back to the
+#                       kit for kit bins that carry no consort- prefix
+#                       (e.g. lakebase-resolve-consort-dir).
 # Ownership is read from each package's own bin map, never a hardcoded list here.
 # SCM-only projects only ever call substrate bins, so they only resolve the
-# substrate; SFTDD projects resolve both.
+# substrate; Consort projects resolve both.
 #
 # Ref resolution per package (so it works inside a `claude -p` agent's Bash tool,
 # which does NOT reliably inherit env vars):
@@ -244,16 +242,16 @@ resolve_pkg() {
   return 0
 }
 
-# Which package a bin PREFERS. The sftdd-/tdd- prefixed bins are unambiguously
-# the kit's; every other bin resolves against the substrate first and falls back
-# to the kit (below) when the substrate does not define it. That keeps kit bins
-# without the prefix (e.g. lakebase-resolve-sftdd-dir, lakebase-adopt-sftdd)
-# routing correctly WITHOUT hardcoding the kit's bin list here: ownership is read
-# from each package's own package.json bin map.
-pkg_for_bin() { case "$1" in lakebase-sftdd-*|lakebase-tdd-*) echo kit ;; *) echo scm-utils ;; esac; }
+# Which package a bin PREFERS. The consort- bins are unambiguously the kit's;
+# every other bin resolves against the substrate first and falls back to the kit
+# (below) when the substrate does not define it. That keeps kit bins without the
+# prefix (e.g. lakebase-resolve-consort-dir, lakebase-adopt-consort) routing
+# correctly WITHOUT hardcoding the kit's bin list here: ownership is read from
+# each package's own package.json bin map.
+pkg_for_bin() { case "$1" in consort-*) echo kit ;; *) echo scm-utils ;; esac; }
 
-# True when this project actually uses the SFTDD kit: an explicit dir/ref
-# override, a pinned kit-ref, or a scaffolded .sftdd/.tdd runtime dir. Gates both
+# True when this project actually uses the Consort kit: an explicit dir/ref
+# override, a pinned kit-ref, or a pre-rename .sftdd/.tdd runtime dir. Gates both
 # the --warm kit pass and the substrate->kit bin fallback, so a pure-substrate
 # project never tries to resolve (and network-install) the kit for a typo'd bin.
 project_uses_kit() {
@@ -268,7 +266,7 @@ project_uses_kit() {
 bin_rel() { node -e 'const m=require(process.argv[1]+"/package.json").bin||{};const b=m[process.argv[2]];if(b)process.stdout.write(b)' "$1" "$2" 2>/dev/null || true; }
 
 # --warm / --rewarm: prepare the caches. Always the substrate; the kit too when
-# this project uses SFTDD (a kit ref is pinned or a .sftdd/ dir exists).
+# this project uses the Consort kit (project_uses_kit).
 if [ "$first" = "--warm" ] || [ "$first" = "--rewarm" ]; then
   mode="${first#--}"
   # --detach (pass it AFTER --refresh/--install): re-launch this toolkit install in its
@@ -305,14 +303,6 @@ bin="$first"; shift
 help_req=0
 for _a in "$@"; do case "$_a" in -h|--help) help_req=1; break ;; esac; done
 [ "$help_req" -eq 1 ] && export LK_NO_INSTALL=1
-# Deprecation: lakebase-sftdd-* / lakebase-tdd-* are legacy aliases from the
-# pre-Consort skill names. They still run (routed to the kit below), but are
-# scheduled for removal in consort v0.4.0 , prefer the consort-* / lakebase-*
-# names. One notice per invocation; never blocks.
-case "$bin" in
-  lakebase-sftdd-*|lakebase-tdd-*)
-    echo "lk: [deprecated] '${bin}' is a legacy sftdd/tdd-era alias; use the consort-* / lakebase-* name (removed in consort v0.4.0). Still running." >&2 ;;
-esac
 slug="$(pkg_for_bin "$bin")"
 # Capture the status with `|| rc=$?` so `set -e` does NOT abort on resolve_pkg's
 # non-zero returns (notably 97 = cold cache under LK_NO_INSTALL / a help request) —
@@ -327,8 +317,8 @@ fi
 rel="$(bin_rel "$pkg_dir" "$bin")"
 
 # Substrate->kit fallback: a non-prefixed bin defaults to the substrate, but some
-# kit bins carry no sftdd-/tdd- prefix. When the substrate does not define the bin
-# and this project uses the kit, resolve it from the kit instead. sftdd-/tdd- bins
+# kit bins carry no consort- prefix. When the substrate does not define the bin
+# and this project uses the kit, resolve it from the kit instead. consort- bins
 # route to the kit up front and never reach here, so an unknown kit bin still fails
 # fast with no substrate round-trip.
 if [ -z "$rel" ] && [ "$slug" = "scm-utils" ] && project_uses_kit; then

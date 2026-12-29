@@ -13,6 +13,7 @@
 import { getCurrentBranch } from "../git/inspect.js";
 import { isDirty } from "../git/status.js";
 import { exec } from "../util/exec.js";
+import { RUNTIME_ARTIFACT_IGNORE } from "./constants.js";
 import {
   readWorkflowState,
   writeWorkflowState,
@@ -93,10 +94,16 @@ export async function prepareClaimRelease(
   }
 
   if (!args.force) {
-    const dirty = await isDirty({ cwd: args.projectDir });
+    // Only TRACKED, NON-runtime changes can be stranded by switching HEAD off the feature branch.
+    // Ignore the runtime-artifact dirs the drive churns (`.consort/` correspondence/next.json/sprint
+    // planning, `.lakebase/` workflow state, `.tdd/`, `.claude/agent-memory/` – RUNTIME_ARTIFACT_IGNORE,
+    // the SAME set prepare-pr / assertCleanForFork use), and do NOT count untracked files: a branch
+    // switch leaves untracked files in place, so they are never stranded. Without this, a routine park
+    // between features refused on normal runtime churn and forced `--force` (finding F-E).
+    const dirty = await isDirty({ cwd: args.projectDir, ignore: [...RUNTIME_ARTIFACT_IGNORE], untracked: false });
     if (dirty) {
       throw new ScmReleaseError(
-        `Working tree has uncommitted changes; refusing to ${verb} (switching HEAD off the feature branch would strand them). Commit / stash / discard first, or pass --force.`,
+        `Working tree has uncommitted changes to tracked source; refusing to ${verb} (switching HEAD off the feature branch would strand them). Commit / stash / discard first, or pass --force.`,
         "dirty-working-tree",
       );
     }
