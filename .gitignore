@@ -16,3 +16,7 @@ dist/
 # OS / editor
 .DS_Store
 coverage/
+
+# Python bytecode from tests that run the templates
+__pycache__/
+*.pyc
