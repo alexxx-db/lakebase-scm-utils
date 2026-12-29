@@ -14,7 +14,9 @@
     "skills",
     "templates",
     "README.md",
-    "LICENSE.md"
+    "LICENSE.md",
+    "!**/__pycache__",
+    "!**/*.pyc"
   ],
   "license": "SEE LICENSE IN LICENSE.md",
   "repository": {

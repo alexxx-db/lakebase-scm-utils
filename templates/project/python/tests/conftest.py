@@ -1,10 +1,28 @@
 """Shared fixtures for tests against the real Lakebase database."""
 
+import logging
+import logging.config
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.database import SessionLocal  # .env already loaded by app.database
 from app.main import app
+
+
+# Alembic's env.py configures logging from alembic.ini on every in-process migration (a migration test, a
+# test that upgrades to head, the restore below). fileConfig's default, disable_existing_loggers=True, would
+# switch off every logger that already exists (the app's, the test client's) for the rest of the run, so a
+# later test asserting on a log record failed depending on test order. Every fileConfig in the test run keeps
+# the existing loggers, whatever the project's env.py passes.
+_file_config = logging.config.fileConfig
+
+
+def _file_config_keeping_loggers(fname, defaults=None, disable_existing_loggers=True, *args, **kwargs):
+    return _file_config(fname, defaults, False, *args, **kwargs)
+
+
+logging.config.fileConfig = _file_config_keeping_loggers
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -87,27 +105,11 @@ def _restore_migration_head_after_each_test(request):
     test cannot have changed the schema and needs no restore. Restoring after every
     test ran a full alembic env-load + DB round-trip (~1-2s) after each of the many
     non-migration tests to 'restore' a schema they never touched , the dominant cost
-    of the non-migration pass. Skipping it there is safe by construction.
-
-    A migration test also leaves LOGGING as it found it: Alembic's env.py configures logging from
-    alembic.ini (a project scaffolded before env.py kept existing loggers disables every logger that
-    exists), so after the restore each logger gets back its pre-test disabled flag and the root its level.
-    Otherwise every later test that asserts on a log record fails when it runs after a migration test."""
-    if request.node.get_closest_marker("migration") is None:
-        yield
-        return  # a non-migration test cannot have altered the schema (marker smell enforces it)
-    import logging
-
-    loggers_before = {n: lg.disabled for n, lg in logging.root.manager.loggerDict.items() if isinstance(lg, logging.Logger)}
-    root_level_before = logging.root.level
+    of the non-migration pass. Skipping it there is safe by construction."""
     yield
-    try:
-        _upgrade_to_head()
-    finally:
-        for name, lg in logging.root.manager.loggerDict.items():
-            if isinstance(lg, logging.Logger):
-                lg.disabled = loggers_before.get(name, False)
-        logging.root.setLevel(root_level_before)
+    if request.node.get_closest_marker("migration") is None:
+        return  # a non-migration test cannot have altered the schema (marker smell enforces it)
+    _upgrade_to_head()
 
 
 def _upgrade_to_head():

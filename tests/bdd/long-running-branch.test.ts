@@ -52,7 +52,7 @@ describe("createLongRunningBranch", () => {
 });
 
 describe("withNetworkRetry: a transient git remote failure does not abort the tier cut", () => {
-  // The action-tracker create: `git fetch origin main` hit "SSL connection timeout" once and the
+  // Seen live in a project create: `git fetch origin main` hit "SSL connection timeout" once and the
   // staging cut failed, leaving a --tiers 2 project prod-only.
   const sslTimeout = () => Object.assign(new Error("Command failed: git fetch origin main"), {
     stderr: "fatal: unable to access 'https://github.com/o/r.git/': SSL connection timeout\n",

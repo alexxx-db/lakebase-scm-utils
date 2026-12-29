@@ -2,9 +2,11 @@
 // alembic.ini, and fileConfig's default (disable_existing_loggers=True) switches off every logger that
 // already exists: the app's and the TestClient's. A migration test (and the kit's own restore-to-head
 // teardown) runs Alembic in-process, so every later test in the run that asserts on a log record failed
-// when it happened to run after one, and passed alone (Action Tracker F6/F7, the feature deploy-verify).
-// This EXECUTES the real template conftest under stub modules, with a stub alembic whose upgrade runs the
-// real stdlib fileConfig on the real scaffold alembic.ini.
+// when it happened to run after one, and passed alone (seen live in a feature deploy-verify).
+// The conftest makes every fileConfig in the test run keep the existing loggers, so neither a marked nor an
+// unmarked test, nor a project whose env.py predates the fix, can silence them. This EXECUTES the real
+// template conftest under stub modules, with a stub alembic whose upgrade runs the real stdlib fileConfig on
+// the real scaffold alembic.ini.
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, readFileSync, rmSync } from "node:fs";
@@ -99,18 +101,20 @@ print(json.dumps({'app': app_log.disabled, 'client': client_log.disabled, 'root_
     expect(r).toEqual({ app: false, client: false, root_level_kept: true });
   });
 
+  it("an UNMARKED test that runs Alembic in-process (an old env.py) does not silence the loggers either", () => {
+    // Seen live: tests ran `command.upgrade(cfg, "head")` without @pytest.mark.migration; the teardown
+    // restore only wraps marked tests, so one such test silenced the app's loggers for every later test.
+    const r = run(`${HARNESS}
+from logging.config import fileConfig
+run_test(False, lambda: fileConfig(ini))
+print(json.dumps({'app': app_log.disabled, 'client': client_log.disabled}))`);
+    expect(r).toEqual({ app: false, client: false });
+  });
+
   it("the scaffold's env.py keeps existing loggers when it configures Alembic's own logging", () => {
     const r = run(`${HARNESS}
 command.upgrade(Config(ini), 'head')
 print(json.dumps({'app': app_log.disabled}))`);
     expect(r).toEqual({ app: false });
-  });
-
-  it("a logger the test itself disabled is not re-enabled (only the state before the test is restored)", () => {
-    const r = run(`${HARNESS}
-quiet = logging.getLogger('app.noisy'); quiet.disabled = True
-run_test(True, lambda: command.upgrade(Config(ini), 'head'))
-print(json.dumps({'quiet': quiet.disabled, 'app': app_log.disabled}))`);
-    expect(r).toEqual({ quiet: true, app: false });
   });
 });
