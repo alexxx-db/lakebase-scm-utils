@@ -6,9 +6,9 @@ import { resumePromotionMigrate } from "../../scripts/lakebase/scm-merge.js";
 import { promotionSchemaPending } from "../../scripts/lakebase/scm-workflow-state.js";
 import { claimFeatureBranch } from "../../scripts/lakebase/scm-claim-feature.js";
 
-// The Action Tracker F1 replay: the git merge landed (state "merged") but the downstream migrate
-// failed, so the parent tier's database stayed EMPTY (no migrate_completed_at). mergeFeature refuses a
-// "merged" state, so before --resume-migrate the only outcome was a re-run that treated F1 as shipped.
+// Seen in a replay: the git merge landed (state "merged") but the downstream migrate failed, so the
+// parent tier's database stayed EMPTY (no migrate_completed_at). mergeFeature refuses a "merged" state,
+// so before --resume-migrate the only outcome was a re-run that treated the feature as shipped.
 function project(state: Record<string, unknown>): string {
   const dir = mkdtempSync(join(tmpdir(), "resume-migrate-"));
   mkdirSync(join(dir, ".lakebase"), { recursive: true });
@@ -18,15 +18,15 @@ function project(state: Record<string, unknown>): string {
 // A schema-VALID merged state (every field the merged-state schema requires), minus migrate_completed_at.
 const HALF_DONE = {
   state: "merged",
-  project_id: "action-tracker",
+  project_id: "sample-app",
   feature_id: "F1-meetings",
   branch: "feature-f1-meetings",
   parent_branch: "staging",
   lakebase_branch_uid: "br-feature-f1-meetings",
   claimed_at: "2026-12-16T10:23:00.000Z",
-  pr_url: "https://github.com/kevin-hartman/action-tracker/pull/1",
+  pr_url: "https://github.com/example/sample-app/pull/1",
   pushed_at: "2026-12-16T12:28:50.000Z",
-  ci_run_url: "https://github.com/kevin-hartman/action-tracker/actions/runs/49796709603",
+  ci_run_url: "https://github.com/example/sample-app/actions/runs/1000000001",
   ci_green_at: "2026-12-16T12:36:00.000Z",
   merged_at: "2026-12-16T12:39:32.872Z",
 };
@@ -82,8 +82,9 @@ describe("resumePromotionMigrate", () => {
   });
 });
 
-// The overwrite that hid the Action Tracker F1 gap: F2's claim replaced F1's "merged, schema pending"
-// record (one claim slot), so a restart could only see F2 and treated F1 as shipped. A claim must
+// The overwrite that hid the gap: the next feature's claim replaced the previous one's "merged, schema
+// pending" record (one claim slot), so a restart could only see the new claim and treated the previous
+// feature as shipped. A claim must
 // refuse while the previous promotion's schema is unconfirmed.
 describe("claimFeatureBranch refuses while the previous promotion is HALF-DONE", () => {
   it("refuses with the resume command named, and leaves the pending record intact", async () => {

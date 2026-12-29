@@ -39,9 +39,9 @@ export default defineConfig({
     globalSetup: "./vitest.globalSetup.ts",
     // Real-backend component tests create and read rows over `/api` against a Lakebase branch whose
     // compute can be COLD (scale-to-zero, a freshly forked verify branch) or shared with the rest of the
-    // verify. Vitest's 5s default per-test timeout then times out a CORRECT test under that load (the
-    // Action Tracker F4/S1 deploy-verify: 7 "Test timed out in 5000ms" on code whose full verify replay
-    // passed 51/51). Give each test and hook the headroom of a real network round-trip.
+    // verify. Vitest's 5s default per-test timeout then times out a CORRECT test under that load ("Test
+    // timed out in 5000ms" on code whose full verify passed when replayed). Give each test and hook the
+    // headroom of a real network round-trip.
     testTimeout: 20_000,
     hookTimeout: 30_000,
     // Keep Vitest's own `default` reporter for humans, and add the Consort per-test reporter:

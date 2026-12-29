@@ -1,5 +1,5 @@
-// A feature built in a parallel lane must bring its parent tier in before its PR: Action Tracker sprint 2,
-// F6 merged first and F7's PR #6 sat CONFLICTING (GitHub dispatches no CI for it). The only conflicts were
+// A feature built in a parallel lane must bring its parent tier in before its PR: seen live, a sibling
+// merged first and the later feature's PR sat CONFLICTING (GitHub dispatches no CI for it). The only conflicts were
 // Consort's own run state, so they resolve by rule; a real code conflict aborts the merge untouched.
 // Functional: real git repos (a bare origin + a feature clone).
 
@@ -205,7 +205,7 @@ describe("waitForCi: a CONFLICTING PR syncs with its base once, pushes, and keep
   });
 });
 
-describe("alembic heads after a parent merge (Action Tracker F6 + F7: 'Multiple head revisions')", () => {
+describe("alembic heads after a parent merge (two features' migrations: 'Multiple head revisions')", () => {
   function project(migs: Record<string, string>): string {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), "alembic-heads-"));
     dirs.push(d);
@@ -307,8 +307,8 @@ describe("rebase-and-revise: squashRebaseOntoParent / finishSquashRebase / recti
   });
 
   it("kit drive-state JSON never keeps conflict markers: workflow-state keeps the FEATURE's copy, smells merge as JSON", async () => {
-    // Action Tracker F6: integrate-parent left <<<<<<< markers in .consort/smells.json + workflow-state.json
-    // (F7 had merged first) and the drive's next read aborted: "Expected property name or '}' in JSON".
+    // Seen live: integrate-parent left <<<<<<< markers in .consort/smells.json + workflow-state.json
+    // (a sibling had merged first) and the drive's next read aborted: "Expected property name or '}' in JSON".
     const { squashRebaseOntoParent } = await import("../../scripts/lakebase/parent-sync");
     const smells = (detected: unknown[], counts: Record<string, number>) => JSON.stringify({ detected, reflect_revise_count: counts }, null, 2);
     const base1 = { smell: "reflect-ia-defect", story_id: "S1", detected_at: "t1" };

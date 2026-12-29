@@ -3,7 +3,7 @@
  *
  * Features built in parallel lanes fork the parent tier (e.g. staging) at claim time. When a sibling
  * merges first, a later feature's branch is behind and its PR CONFLICTS, and GitHub dispatches no CI for
- * a conflicting PR (Action Tracker sprint 2: F7's PR #6 sat at `pr-conflicting` after F6 merged). So
+ * a conflicting PR (seen live: one feature's PR sat at `pr-conflicting` after a sibling merged). So
  * prepare-pr merges `origin/<parent>` in first and the PR's CI then verifies the INTEGRATED branch.
  *
  * Kit-owned run state under `.consort/` resolves by rule, never by a human:
@@ -206,7 +206,7 @@ export async function mergeMigrationHeads(
  * the feature-complete rebase. `featureSide` names which merge side is the feature: "ours" when the
  * parent is merged INTO the feature branch, "theirs" for the squash rebase (HEAD is the parent there).
  * Left unresolved, a kit JSON file kept its conflict markers and the drive's next read crashed
- * (Action Tracker F6: "Expected property name ... in JSON" right after integrate-parent).
+ * (seen live: "Expected property name ... in JSON" right after integrate-parent).
  */
 export async function resolveKitConflicts(
   cwd: string,

@@ -2,7 +2,7 @@
 // alembic.ini, and fileConfig's default (disable_existing_loggers=True) switches off every logger that
 // already exists: the app's and the TestClient's. A migration test (and the kit's own restore-to-head
 // teardown) runs Alembic in-process, so every later test in the run that asserts on a log record failed
-// when it happened to run after one, and passed alone (Action Tracker F6/F7, the feature deploy-verify).
+// when it happened to run after one, and passed alone (seen live in a feature deploy-verify).
 // This EXECUTES the real template conftest under stub modules, with a stub alembic whose upgrade runs the
 // real stdlib fileConfig on the real scaffold alembic.ini.
 
